@@ -154,7 +154,8 @@ class Transcribe2ASR:
         if source is None:
             raise ASRError(
                 "找不到 Transcribe 2 模型：%s\n"
-                "  · 若填的是路径，请确认目录里有 model.safetensors / config.json / processor_config.json\n"
+                "  · 若填的是路径，请确认目录里有 model.safetensors / config.json / "
+                "processor_config.json / chat_template.jinja\n"
                 "  · 或运行：python scripts/download_models.py --with-transcribe2" % model)
         repo = TIERS.get(str(model).strip(), (source, 0))[0]
         if origin == "local":

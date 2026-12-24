@@ -1416,3 +1416,56 @@ WASAPI 回环 → VAD 断句 → 流式 Paraformer 草稿（边听边出字）
   所以**没有做真实模型的端到端精度/延迟实测**。后端行为由假栈单元测试 +
   HF 官方模型卡的 API 契约保证；README「实测」章节已标注数据仍是 v1.x/Whisper。
   以后真装上依赖，需要补一次真实音频的 WER 与句末延迟对比。
+
+---
+
+## §29 v2.0 首次真实模型实测（2026-12-24）
+
+用户实测 Transcribe 2 前先装依赖，于是补做了 v2.0 上线以来第一次**真实权重端到端验证**，
+并借此抓到一个此前假栈测试覆盖不到的真实缺陷。
+
+### 29.1 本机依赖落地
+
+- `.venv`（Python 3.12.7）：官方 CUDA 索引装 `torch==2.11.0+cu130` +
+  `torchaudio==2.11.0+cu130`（RTX 4090 D，CUDA 13.0 可用，cap 8.9）；
+  腾讯源装 `transformers[torch,audio]>=5.27.0`（实得 5.27.1，原生
+  `CohereAsrV2ForConditionalGeneration` 在 auto mapping 中）。
+- `python scripts/download_models.py --with-transcribe2` 下 4.0 GB 主权重
+  （423s，9 文件），落到 `models/transcribe2/cohere-transcribe-2.0/`。
+
+### 29.2 抓到的真实 bug：下载白名单漏了 `chat_template.jinja`
+
+首次真实推理报
+`ValueError: Cannot use apply_chat_template because this processor does not have a chat template.`
+
+根因：`apply_transcription_request()` 内部走 `apply_chat_template`，而 HF 仓库
+`CohereLabs/cohere-transcribe-2.0` 的 chat template 在独立文件 `chat_template.jinja`；
+`scripts/download_models.py` 的 `TRANSCRIBE2_ALLOW` 白名单没包含它，导致按白名单
+只下必要文件时缺件。**假栈单元测试无法发现**（假 processor 直接返回张量）。
+
+修复：
+- `TRANSCRIBE2_ALLOW` 加入 `chat_template.jinja`；
+- `fetch_transcribe2()` 完成判定同时检查 `model.safetensors` 与 `chat_template.jinja`；
+- `transcribe2.py` 缺模型错误提示补上该文件名；
+- `tests/test_transcribe2.py` 白名单断言补 `chat_template.jinja`。
+
+### 29.3 修复后真实端到端实测
+
+- 单段：`Transcribe2ASR` 加载 8.7s，8s 英文音频推理 **0.87s（~9× 实时）**，
+  `"A pencil with black lead writes best. The lamp shone with a steady green flame."` 准确。
+- 离线整链路 `diarize.py tests/data/1-two-speakers-en.wav --asr transcribe2
+  --language en --num-speakers 2 --t2-transcript-mode clean`：
+  分人 4 段 / 2 说话人（0.58s，27.6× 实时），Transcribe 2 推理 1.83s，
+  总耗时 11.76s，4 段转写全部准确，txt/srt/json/rttm 均正确产出。
+
+### 29.4 测试隔离加固
+
+4 个既有用例原先靠「本机恰好没装 torch / 没下权重」触发 `ASRError` 或 hub 路径，
+依赖装齐后反而失败。改为显式 mock 隔离（`_require_stack` / `TRANSCRIBE2_HOME` /
+`find_transcribe2_in_hf_cache`），无论本机是否装齐依赖都稳定。
+全量 **175 项全过**。
+
+### 29.5 未验边界（仍诚实标注）
+
+- 仅英文测试音频做了真实 WER/延迟；中文长音频、实时 GUI 句末精修的实际延迟
+  未单独压测，README「实测」章节仍标 v1.x/Whisper 数据。

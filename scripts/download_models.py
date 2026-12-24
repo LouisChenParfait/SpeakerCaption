@@ -202,6 +202,7 @@ TRANSCRIBE2_TIERS = {
 TRANSCRIBE2_ALLOW = [
     "config.json", "generation_config.json", "processor_config.json",
     "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json",
+    "chat_template.jinja",  # required by apply_transcription_request()
     "model.safetensors", "alignment_tokenizer/*",
 ]
 
@@ -247,11 +248,11 @@ def fetch_transcribe2(tier, endpoint=None, proxy=None, force=False):
         print("[fail] transcribe2 %s: %s: %s" % (tier, type(e).__name__, e))
         print("       国内网络可试：--endpoint https://hf-mirror.com")
         return False
-    ok = (dest / "model.safetensors").exists()
+    ok = (dest / "model.safetensors").exists() and (dest / "chat_template.jinja").exists()
     print("[%s] transcribe2 %-28s %s  %.1fs" %
           ("ok  " if ok else "fail", tier, dest, time.time() - t0))
     if not ok:
-        print("       目录里没有 model.safetensors，权重可能没下全")
+        print("       目录里缺少 model.safetensors 或 chat_template.jinja，权重可能没下全")
     return ok
 
 

@@ -97,10 +97,16 @@ class PureFunctionTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 class ResolveTests(unittest.TestCase):
     def test_tier_names_resolve_to_hf_repo_ids(self):
-        self.assertEqual(model_paths.resolve_transcribe2("cohere-transcribe-2.0"),
-                          ("CohereLabs/cohere-transcribe-2.0", "hub"))
-        self.assertEqual(model_paths.resolve_transcribe2("cohere-transcribe-2.0-nano"),
-                         ("CohereLabs/cohere-transcribe-2.0-nano", "hub"))
+        # 隔离工程内已下载的权重目录与 HF 缓存，无论本机是否下过权重都稳定
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_home = Path(tmp) / "no-weights"
+            with mock.patch.object(model_paths, "TRANSCRIBE2_HOME", empty_home), \
+                 mock.patch.object(model_paths, "find_transcribe2_in_hf_cache",
+                                   return_value=None):
+                self.assertEqual(model_paths.resolve_transcribe2("cohere-transcribe-2.0"),
+                                  ("CohereLabs/cohere-transcribe-2.0", "hub"))
+                self.assertEqual(model_paths.resolve_transcribe2("cohere-transcribe-2.0-nano"),
+                                  ("CohereLabs/cohere-transcribe-2.0-nano", "hub"))
 
     def test_repo_id_form_is_not_mistaken_for_a_local_path(self):
         """org/name 含 '/'，_looks_like_path 会误判成路径（历史坑）。"""
@@ -316,22 +322,29 @@ class BuildAsrTests(unittest.TestCase):
             asr.build_asr("not-a-backend")
 
     def test_no_fallback_raises_when_stack_missing(self):
-        with self.assertRaises(asr.ASRError):
-            asr.build_asr("transcribe2")
+        # 显式模拟可选栈缺失，避免依赖「本机恰好没装 torch/transformers」
+        with mock.patch.object(t2, "_require_stack",
+                               side_effect=asr.ASRError("模拟缺依赖")):
+            with self.assertRaises(asr.ASRError):
+                asr.build_asr("transcribe2")
 
     def test_explicit_fallback_returns_whisper_and_warns(self):
         sentinel = types.SimpleNamespace(name="whisper")
-        with mock.patch.object(asr, "WhisperASR", return_value=sentinel) as ctor:
-            with contextlib.redirect_stderr(__import__("io").StringIO()) as err:
-                got = asr.build_asr("transcribe2", allow_fallback=True)
+        with mock.patch.object(t2, "_require_stack",
+                               side_effect=asr.ASRError("模拟缺依赖")):
+            with mock.patch.object(asr, "WhisperASR", return_value=sentinel) as ctor:
+                with contextlib.redirect_stderr(__import__("io").StringIO()) as err:
+                    got = asr.build_asr("transcribe2", allow_fallback=True)
         self.assertIs(got, sentinel)
         self.assertTrue(ctor.called)
         self.assertIn("回退 Whisper", err.getvalue())
 
     def test_t2_alias_names_work(self):
-        for alias in ("transcribe2", "cohere-transcribe-2", "t2"):
-            with self.assertRaises(asr.ASRError):
-                asr.build_asr(alias)
+        with mock.patch.object(t2, "_require_stack",
+                               side_effect=asr.ASRError("模拟缺依赖")):
+            for alias in ("transcribe2", "cohere-transcribe-2", "t2"):
+                with self.assertRaises(asr.ASRError):
+                    asr.build_asr(alias)
 
 
 # ---------------------------------------------------------------------------
@@ -409,6 +422,7 @@ class IntegrationTests(unittest.TestCase):
         self.assertIn("cohere-transcribe-2.0", m.TRANSCRIBE2_TIERS)
         self.assertIn("cohere-transcribe-2.0-nano", m.TRANSCRIBE2_TIERS)
         self.assertIn("model.safetensors", m.TRANSCRIBE2_ALLOW)
+        self.assertIn("chat_template.jinja", m.TRANSCRIBE2_ALLOW)
         self.assertIn("alignment_tokenizer/*", m.TRANSCRIBE2_ALLOW)
         self.assertEqual(m.TRANSCRIBE2_HOME.name, "transcribe2")
 
