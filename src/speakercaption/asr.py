@@ -5,9 +5,13 @@ binary, a compiled module, or a hard-coded local service.** The Confucius
 backend is only an HTTP client for a service the user deploys themselves; it
 ships no weights and no vendor code.
 
-    --asr none        diarization only (rttm/json with empty text)
-    --asr whisper     faster-whisper, MIT, works everywhere (default)
-    --asr confucius   optional high-quality Chinese backend via Gradio HTTP
+    --asr none          diarization only (rttm/json with empty text)
+    --asr transcribe2   Cohere Transcribe 2 (Apache 2.0), Transformers >= 5.27
+    --asr whisper       faster-whisper, MIT, works everywhere (fallback)
+    --asr confucius     optional high-quality Chinese backend via Gradio HTTP
+
+Transcribe 2 is offline-only (no native streaming); the live listener keeps
+its streaming Paraformer draft layer and uses it for sentence finalization.
 """
 from __future__ import annotations
 
@@ -301,6 +305,33 @@ def build_asr(name, **kw):
             task=kw.get("task", "transcribe"),
             initial_prompt=kw.get("initial_prompt"),
         )
+    if name in ("transcribe2", "cohere-transcribe-2", "t2"):
+        # 新后端依赖 torch + transformers>=5.27 + 4 GB 权重，属于可选依赖。
+        # 调用方可以显式允许回退：缺依赖/权重时降级到 Whisper，但必须打印
+        # 醒目提示，绝不静默换引擎（历史教训：参数被静默忽略）。
+        from .transcribe2 import Transcribe2ASR
+        t2kw = dict(
+            model=kw.get("t2_model") or kw.get("model") or "cohere-transcribe-2.0",
+            device=kw.get("t2_device") or "auto",
+            language=kw.get("language"),
+            transcript_mode=kw.get("t2_transcript_mode") or "verbatim",
+            short_language=kw.get("t2_short_language"),
+            download_root=kw.get("t2_download_root") or kw.get("download_root"),
+            endpoint=kw.get("t2_endpoint"),
+        )
+        try:
+            return Transcribe2ASR(**t2kw)
+        except ASRError as e:
+            if not kw.pop("allow_fallback", False):
+                raise
+            import sys as _sys
+            print("[asr] ⚠ Transcribe 2 不可用，已回退 Whisper：%s" % e,
+                  file=_sys.stderr, flush=True)
+            print("[asr]   安装：pip install -r requirements-transcribe2.txt "
+                  "&& python scripts/download_models.py --with-transcribe2",
+                  file=_sys.stderr, flush=True)
+            kw["allow_fallback"] = False
+            return build_asr("whisper", **kw)
     if name == "confucius":
         # 注意：实时的 build_finalizer 传的是 url=，离线的 cli.py 传的是
         # confucius_url=。两种都认，否则自定义 --confucius-url 会被静默忽略。

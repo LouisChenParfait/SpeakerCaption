@@ -40,10 +40,13 @@ def parse_args(argv=None):
     p.add_argument("--seg-int8", action="store_true",
                    help="use the smaller int8 segmentation model (faster, "
                         "but measured to merge speakers in 4+ speaker audio)")
-    p.add_argument("--asr", choices=["none", "whisper", "confucius", "confucius-local"],
-                   default="whisper",
-                   help="ASR backend; confucius-local = 进程内直调 Confucius4-R2T2，"
-                        "不需要先启动 7861 服务")
+    p.add_argument("--asr", choices=["none", "transcribe2", "whisper",
+                                       "confucius", "confucius-local"],
+                   default="transcribe2",
+                   help="ASR backend; transcribe2 = Cohere Transcribe 2 (Apache 2.0, "
+                        "needs torch + transformers>=5.27), falls back to whisper when "
+                        "its optional stack/weights are missing; confucius-local = "
+                        "进程内直调 Confucius4-R2T2，不需要先启动 7861 服务")
     p.add_argument("--language", default=None,
                    help="force ASR language, e.g. zh / en; default auto-detect")
     p.add_argument("--hot-word", default="",
@@ -59,6 +62,16 @@ def parse_args(argv=None):
     p.add_argument("--whisper-compute", default="auto",
                    help="auto / float16 / int8_float16 / int8 / float32")
     p.add_argument("--beam-size", type=int, default=5)
+    p.add_argument("--t2-model", default="cohere-transcribe-2.0",
+                   choices=["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"],
+                   help="Cohere Transcribe 2 tier (2B / 450M Nano) or a local HF model dir")
+    p.add_argument("--t2-device", default="auto", choices=["auto", "cuda", "cpu"])
+    p.add_argument("--t2-transcript-mode", default="verbatim",
+                   choices=["verbatim", "clean"],
+                   help="verbatim keeps fillers/repetitions; clean removes them")
+    p.add_argument("--t2-short-language", default="auto",
+                   help="language hint for VAD clips < 4 s (auto/zh/en/...); "
+                        "auto = let the model detect, which is slightly weaker on short clips")
     p.add_argument("--vad-filter", action="store_true",
                    help="apply Whisper's internal VAD (usually unnecessary here)")
     p.add_argument("--download-root", default=None,
@@ -179,6 +192,11 @@ def main(argv=None):
                 confucius_url=args.confucius_url,
                 confucius_dir=args.confucius_dir,
                 hot_word=args.hot_word,
+                t2_model=args.t2_model,
+                t2_device=args.t2_device,
+                t2_transcript_mode=args.t2_transcript_mode,
+                t2_short_language=args.t2_short_language,
+                allow_fallback=True,
             )
             print("-" * 72)
             t_asr = time.time()

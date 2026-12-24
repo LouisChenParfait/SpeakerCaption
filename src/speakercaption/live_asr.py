@@ -4,9 +4,13 @@
 但它不带标点、没有热词。所以每句说完后再把这句音频送一次离线 ASR 精修，
 草稿秒出、精修随后覆盖 —— 这就是原项目 hybrid 的思路，现在叠加说话人标签。
 
-  final=none       只用流式草稿，零额外依赖，延迟最低
-  final=whisper    faster-whisper 精修（GPU 上 2~3s 音频 < 1s），默认
-  final=confucius  调用户自部署的 7861，中文标点/热词最好，但约 3~5s/句
+  final=none         只用流式草稿，零额外依赖，延迟最低
+  final=transcribe2   Cohere Transcribe 2 精修（Apache 2.0，14 语言），默认
+  final=whisper       faster-whisper 精修，也是 Transcribe 2 缺依赖时的回退
+  final=confucius     调用户自部署的 7861，中文标点/热词最好，但约 3~5s/句
+
+Transcribe 2 没有原生流式能力，所以它只接管「整句说完后的精修」；
+草稿层恒定是 sherpa-onnx Paraformer，与后端选择无关。
 """
 from __future__ import annotations
 
@@ -101,12 +105,18 @@ def build_finalizer(mode: str, args):
         return None
     # task="transcribe" is explicit on purpose: Whisper's translate task would
     # turn everything into English, which is never what a Chinese caption wants.
-    kw = dict(task="transcribe")
+    kw = dict(task="transcribe", allow_fallback=True)
     if mode == "whisper":
         kw.update(model=args.whisper_model, device=args.whisper_device,
                   compute_type=args.whisper_compute, language=args.language,
                   beam_size=args.beam_size, vad_filter=False,
                   download_root=getattr(args, "download_root", None))
+    elif mode == "transcribe2":
+        kw.update(t2_model=getattr(args, "t2_model", "cohere-transcribe-2.0"),
+                  t2_device=getattr(args, "t2_device", "auto"),
+                  t2_transcript_mode=getattr(args, "t2_transcript_mode", "verbatim"),
+                  t2_short_language=getattr(args, "t2_short_language", "auto"),
+                  language=args.language)
     elif mode == "confucius":
         kw.update(url=args.confucius_url, hot_word=args.hot_word)
     elif mode == "confucius-local":

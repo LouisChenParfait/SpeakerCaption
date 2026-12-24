@@ -1336,3 +1336,83 @@ amp = (0.18 + abs(noise)*0.82) * self._energy * sin(i/n*pi)
 不保留 `run.bat` 转发脚本 —— 留着就等于没消除歧义。仓库刚发布、使用者单一，
 README 两版都写明「早期叫 `run.bat`，已更名」。已 clone 旧版的人改用新名，
 或直接用 `python diarize.py` 即可。
+
+---
+
+## 28. v2.0：默认 ASR 内核升级为 Cohere Transcribe 2（2026-12-24）
+
+### 28.1 用户请求与核实
+
+> 「该给 SpeakerCaption 这个工具升级一次版本了，最近 Cohere 推出了开源的
+> Transcribe2，请把 SpeakerCaption 升级版本将内核改成 Transcribe2 吧。」
+
+先联网核实模型真实性（不凭记忆）：`docs.cohere.com/v1/changelog/transcribe-2`、
+`cohere.com/blog/transcribe-2`、HF 模型卡 `CohereLabs/cohere-transcribe-2.0`。
+确认是 2026-12 发布的 **Cohere Transcribe 2 / Transcribe 2 Nano**，Apache 2.0
+开放权重，14 语言，2B / 450M，HF Transformers **>= 5.27.0** 原生支持
+（Python 3.11+，无需 `trust_remote_code`）。HF API 实测权重大小：
+`model.safetensors` **4095.86 MB**（2B BF16）/ **869.89 MB**（450M）。
+
+本机 `.venv` 实测：Python 3.12.7、PySide6 6.12.0、faster-whisper 1.2.1，
+**无 torch / transformers / accelerate**；GPU RTX 4090 D 24GB、空闲 14.5GB。
+HF API 走系统代理 18081 可通，但需 `verify=False`（代理自签证书），
+hf-mirror.com 的 `/api/models/` 返回 308。
+
+### 28.2 最关键的技术判断：「内核换成 Transcribe 2」不成立
+
+HF 模型卡 **No native streaming** 一节写得很直白：模型转写离线音频，
+不是逐 token 流式；vLLM 才支持 VAD 分段流式 WebSocket。而 SpeakerCaption 的
+实时链路是：
+
+```
+WASAPI 回环 → VAD 断句 → 流式 Paraformer 草稿（边听边出字）
+                        → 每句说完送 offline ASR 精修 → 覆盖草稿
+```
+
+所以能换的只有**精修层 + 离线 CLI 的逐段 ASR**，草稿层必须保留 Paraformer。
+另三条硬限制：模型**不做说话人分离**（继续用 pyannote+CAM++）、
+**不支持自定义词表/热词**（Confucius 后端保留）、**不翻译**（Ollama 文本层不受影响）。
+还有一条容易漏：短于 4 秒的 clip 自动语种检测 WER 上升（官方给 +0.90pp for 2B），
+卡片建议显式传语言或合并短段 —— 而 VAD 切出的短句恰好大量 < 4s。
+
+### 28.3 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `src/speakercaption/transcribe2.py` | **新增**：`Transcribe2ASR` 实现同一 `transcribe(audio, sr)->str` 契约；`apply_transcription_request` + `AutoModelForSpeechSeq2Seq.generate` + `processor.decode`；`transcribe_with_words()`（10ms 词级时间戳，暂未接输出层）；16k mono 归一化、短片段语种提示、版本校验 |
+| `model_paths.py` | 新增 `TRANSCRIBE2_HOME` / `TRANSCRIBE2_REPOS` / `is_transcribe2_dir` / `find_transcribe2_in_hf_cache` / `resolve_transcribe2`；解析顺序：显式路径 → `models/transcribe2/<档位>` → HF 缓存 → repo id |
+| `asr.py` | `build_asr("transcribe2")` 注册 + 三个别名；`allow_fallback=True` 时捕获 `ASRError` 打印 `⚠ Transcribe 2 不可用，已回退 Whisper` 与安装命令，**绝不静默换引擎**（历史教训） |
+| `cli.py` / `live_core.py` | `--asr` / `--final` 默认改 `transcribe2`；新增 `--t2-model` / `--t2-device` / `--t2-transcript-mode` / `--t2-short-language` |
+| `live_asr.py` / `file_mode.py` / `live_ui.py` | 三条调用链透传 t2 参数 + `allow_fallback=True`；`_sanitize()` 白名单与非法值回落 |
+| `settings.py` / `live_gui.py` / `live_gui_qt.py` | `UI_KEYS` 加 4 键；`FINAL_CHOICES` 加后端；高级设置新增 **Transcribe 2** 分组（4 项）；引擎牌改为跟随后端；「下载权重…」按后端自动选 `--with-transcribe2` / `--with-whisper`；高级面板说明改双模型 |
+| `scripts/download_models.py` | 新增 `--with-transcribe2 [TIER]` 与 `fetch_transcribe2()`，`allow_patterns` 只收必要文件（含 `alignment_tokenizer/*`，跳过测试音频/PNG/fp8_scales） |
+| `requirements-transcribe2.txt` | **新增**可选依赖清单；注明 Windows `pip install torch` 默认 CPU 版、需 CUDA 索引、torchaudio/FFmpeg 坑 |
+| `README.md` / `README.en.md` / `UI_DESIGN.md` | 中英同步新增默认后端章节、限制、参数、许可表；UI 文档升 1.3 增 §5.8、附录 B/C 计数更新（25 字段 / 37 键） |
+| `__init__.py` | `__version__` 0.1.0 → **2.0.0** |
+
+### 28.4 三个设计取舍
+
+1. **默认切成 transcribe2，但缺依赖自动回退 Whisper。** 不切等于没升级；
+   硬切会让现有 `.venv`（无 torch）直接跑不起来。回退必须**醒目打印**，
+   不能像早期 `--whisper-model` 那样被静默忽略。实测本机回退链路可用
+   （HF 缓存里已有 large-v3，能正常构造 `WhisperModel`）。
+2. **不用 `device_map="auto"`。** 那会拖进 accelerate 并把 4GB 模型跨设备拆；
+   `from_pretrained(...).to(device).eval()` 在 24GB 卡上足够，少一个依赖。
+3. **短片段语种提示只对短段生效。** `_normalize_language(language,
+   short_language, seconds)` 在 <4s 时用 hint，`>=4s` 一律回到 auto/显式值，
+   避免把可能混语种的长段锁死成一种语言。
+
+### 28.5 验收与未验边界
+
+- 新增 `tests/test_transcribe2.py` **37 项**：纯函数 / 路径解析 /
+  **假 torch+transformers 栈**（验证参数映射、chunk_index、词级时间戳、close）/
+  回退告警 / CLI-GUI-下载脚本一致性 / 版本号。
+- 全量 **175 项 × `PYTHONHASHSEED=0/1/7` 三种种子全过**（约 31s/轮）。
+- Qt 冒烟：默认后端显示 `Transcribe 2（推荐，需 PyTorch）`，
+  引擎牌 `● Transcribe 2 2B · 就绪` → 切 Whisper 变 `● Whisper large-v3 · 推理中`
+  → 切 Nano 变 `● Transcribe 2 Nano · 就绪`；`AdvancedDialog.values()` 27 项中
+  4 个 `t2_*` 键齐全。
+- **诚实说明**：本机未安装 `torch` / `transformers`，也未下载 4GB 权重，
+  所以**没有做真实模型的端到端精度/延迟实测**。后端行为由假栈单元测试 +
+  HF 官方模型卡的 API 契约保证；README「实测」章节已标注数据仍是 v1.x/Whisper。
+  以后真装上依赖，需要补一次真实音频的 WER 与句末延迟对比。

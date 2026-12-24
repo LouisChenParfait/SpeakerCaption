@@ -11,13 +11,20 @@ Usage:
     python scripts/download_models.py --with-live      # VAD + streaming ASR for live.py
     python scripts/download_models.py --with-whisper   # Whisper weights (~2.9 GB for large-v3)
     python scripts/download_models.py --with-whisper small   # a smaller tier (~484 MB)
+    python scripts/download_models.py --with-transcribe2   # Cohere Transcribe 2 (~4.0 GB)
+    python scripts/download_models.py --with-transcribe2 cohere-transcribe-2.0-nano
     python scripts/download_models.py --proxy http://127.0.0.1:18081
 
 Whisper tiers (faster-whisper / Systran, MIT licensed):
     tiny 75 MB | base 145 MB | small 484 MB | medium 1.53 GB
     large-v3 2.88 GB | large-v3-turbo 1.62 GB
 
-Whisper weights are downloaded into ``models/whisper/<tier>/`` **inside the
+Cohere Transcribe 2 tiers (Apache 2.0):
+    cohere-transcribe-2.0       4.00 GB (2B, BF16)
+    cohere-transcribe-2.0-nano   870 MB (450M, BF16)
+
+Whisper / Transcribe 2 weights are downloaded into
+``models/whisper/<tier>/`` / ``models/transcribe2/<tier>/`` **inside the
 project**, so the whole folder can be zipped and handed to someone else --
 no download, no network, fully offline.
 
@@ -179,6 +186,75 @@ def fetch_whisper(tier, endpoint=None, proxy=None, force=False):
     return ok
 
 
+# ---------------------------------------------------------------------------
+# Cohere Transcribe 2 (Apache 2.0, HF Transformers >= 5.27.0)
+# ---------------------------------------------------------------------------
+TRANSCRIBE2_HOME = MODELS / "transcribe2"
+
+# tier -> (HF repo id, model.safetensors size in bytes)
+TRANSCRIBE2_TIERS = {
+    "cohere-transcribe-2.0": ("CohereLabs/cohere-transcribe-2.0", 4_294_823_566),
+    "cohere-transcribe-2.0-nano": ("CohereLabs/cohere-transcribe-2.0-nano", 912_147_414),
+}
+
+# Skip tests/audio, the PNG assets and the FP8 scales (only vLLM / fast-gpu-asr
+# need those). alignment_tokenizer/* is required by align_word_timestamps().
+TRANSCRIBE2_ALLOW = [
+    "config.json", "generation_config.json", "processor_config.json",
+    "special_tokens_map.json", "tokenizer.json", "tokenizer_config.json",
+    "model.safetensors", "alignment_tokenizer/*",
+]
+
+
+def fetch_transcribe2(tier, endpoint=None, proxy=None, force=False):
+    """Download one Transcribe 2 tier into models/transcribe2/<tier>/."""
+    try:
+        from huggingface_hub import snapshot_download
+    except ImportError:
+        print("[fail] huggingface_hub not installed: pip install huggingface_hub")
+        return False
+
+    info = TRANSCRIBE2_TIERS.get(tier)
+    if not info:
+        print("[fail] unknown transcribe2 tier: %s" % tier)
+        print("       available: %s" % ", ".join(sorted(TRANSCRIBE2_TIERS)))
+        return False
+    repo, approx = info
+    dest = TRANSCRIBE2_HOME / tier
+    if dest.is_dir() and (dest / "model.safetensors").exists() and not force:
+        print("[skip] transcribe2 %-28s already present (%s)" % (tier, dest))
+        return True
+
+    print("-" * 72)
+    print("Transcribe 2 tier : %s  (~%s)" % (tier, human(approx)))
+    print("  repo           : https://huggingface.co/%s" % repo)
+    print("  license         : Apache 2.0")
+    print("  target         : %s" % dest)
+    if endpoint:
+        print("  endpoint       : %s" % endpoint)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    kwargs = dict(repo_id=repo, local_dir=str(dest),
+                  allow_patterns=TRANSCRIBE2_ALLOW)
+    if endpoint:
+        kwargs["endpoint"] = endpoint
+    if proxy:
+        os.environ["HTTP_PROXY"] = proxy
+        os.environ["HTTPS_PROXY"] = proxy
+    try:
+        t0 = time.time()
+        snapshot_download(**kwargs)
+    except Exception as e:
+        print("[fail] transcribe2 %s: %s: %s" % (tier, type(e).__name__, e))
+        print("       国内网络可试：--endpoint https://hf-mirror.com")
+        return False
+    ok = (dest / "model.safetensors").exists()
+    print("[%s] transcribe2 %-28s %s  %.1fs" %
+          ("ok  " if ok else "fail", tier, dest, time.time() - t0))
+    if not ok:
+        print("       目录里没有 model.safetensors，权重可能没下全")
+    return ok
+
+
 def make_opener(proxy):
     if proxy:
         h = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
@@ -282,6 +358,11 @@ def main():
                          "(default: large-v3, about 2.9 GB)")
     ap.add_argument("--whisper-tier", nargs="*", metavar="TIER",
                     help="download several tiers at once, e.g. small medium")
+    ap.add_argument("--with-transcribe2", nargs="?", const="cohere-transcribe-2.0",
+                    metavar="TIER",
+                    help="also download Cohere Transcribe 2 weights into "
+                         "models/transcribe2/. TIER: cohere-transcribe-2.0 (4.0 GB, "
+                         "default) | cohere-transcribe-2.0-nano (870 MB)")
     ap.add_argument("--endpoint", default=None,
                     help="HuggingFace endpoint for whisper weights, "
                          "e.g. https://hf-mirror.com (China-friendly mirror)")
@@ -344,6 +425,12 @@ def main():
                 ok = False
                 continue
             ok = fetch_whisper(tier, endpoint=args.endpoint,
+                               proxy=args.proxy, force=args.force) and ok
+
+    if args.with_transcribe2:
+        print("-" * 72)
+        print("Cohere Transcribe 2 weights (Apache 2.0)")
+        ok = fetch_transcribe2(args.with_transcribe2, endpoint=args.endpoint,
                                proxy=args.proxy, force=args.force) and ok
 
     print("=" * 72)

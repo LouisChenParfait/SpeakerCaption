@@ -51,8 +51,14 @@ def _sanitize(opts: dict, defaults: dict) -> dict:
         out["script"] = "simplified"
     if out.get("language") in ("", "None", "none", "null"):
         out["language"] = "auto"
-    if out.get("final") not in ("none", "whisper", "confucius", "confucius-local"):
-        out["final"] = "whisper"
+    if out.get("final") not in ("none", "transcribe2", "whisper",
+                                "confucius", "confucius-local"):
+        out["final"] = "transcribe2"
+    if out.get("t2_model") not in ("cohere-transcribe-2.0",
+                                   "cohere-transcribe-2.0-nano"):
+        out["t2_model"] = "cohere-transcribe-2.0"
+    if out.get("t2_transcript_mode") not in ("verbatim", "clean"):
+        out["t2_transcript_mode"] = "verbatim"
     return out
 
 
@@ -312,6 +318,10 @@ class UIController:
             whisper_model=s.get("whisper_model", "large-v3"),
             whisper_device=s.get("whisper_device", "auto"),
             whisper_compute=s.get("whisper_compute", "auto"),
+            t2_model=s.get("t2_model", "cohere-transcribe-2.0"),
+            t2_device=s.get("t2_device", "auto"),
+            t2_transcript_mode=s.get("t2_transcript_mode", "verbatim"),
+            t2_short_language=s.get("t2_short_language", "auto"),
             beam_size=int(s.get("beam_size", 5) or 5),
             timestamps=bool(s.get("timestamps")),
             formats=self._file_formats,

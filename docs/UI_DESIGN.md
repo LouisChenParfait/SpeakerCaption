@@ -7,7 +7,7 @@
 | 适用对象 | `live.py` 启动的主窗口：**默认 PySide6 Qt 版**（`live_gui_qt.py`，「曜石 × 火焰」）；Tkinter 版（`live_gui.py`）为未安装 PySide6 时的回退 |
 | 技术栈 | Python 3.12 / PySide6 6.x（默认）· Tkinter（回退）· QSS 样式表 |
 | 主要实现 | Qt 视图层 `live_gui_qt.py` · Tk 视图层 `live_gui.py` · 两者共用控制层 `live_ui.py` 与状态容器 `LiveDisplay` |
-| 文档版本 | 1.2 · 2026-11-19 |
+| 文档版本 | 1.3 · 2026-12-24 |
 | 配套文档 | [README.md](../README.md) · [DEVLOG.md](DEVLOG.md) · [RELATED\_WORK.md](RELATED_WORK.md) |
 | 界面截图 | [ui-options.png](ui-options.png) · [ui-file-mode.png](ui-file-mode.png) · [ui-whisper-tier.png](ui-whisper-tier.png) · [ui-preparing.png](ui-preparing.png) · [ui-waveform.png](ui-waveform.png) |
 
@@ -17,7 +17,7 @@
 > （`BG #100C0D` / `BRAND #D94B00` / 火焰渐变）、SVG 品牌资源、`WaveWidget`
 > 声波可视化、分组式高级设置。**第 5 章状态模型、第 7 章文案口径、第 10 章改动矩阵
 > 对两套视图层都成立**，因为 `LiveDisplay` / `UIController` / `settings.UI_KEYS`
-> 是共用的。Qt 版新增的准备态见 5.6、真实音频波形见 5.7。
+> 是共用的。Qt 版新增的准备态见 5.6、真实音频波形见 5.7、v2.0 引擎选择见 5.8。
 
 ---
 
@@ -327,7 +327,13 @@ flowchart TB
 
 ### 5.5 下载反馈
 
-`下载权重…` 起后台线程跑 `scripts/download_models.py --with-whisper <档位>`（`timeout=3600`），工作线程**只把结果写入 `dl_state`**，由主线程 `refresh()` 轮询取出后弹窗 —— 这是 Tkinter 非线程安全的标准规避方式。成功弹窗告知 `models/whisper/<tier>/` 位置并说明「整个目录可拷给同事，离线可用」；失败弹窗附国内镜像命令。
+`下载权重…` 起后台线程跑 `scripts/download_models.py`（`timeout=3600`），工作线程**只把结果写入 `dl_state`**，由主线程 `refresh()` 轮询取出后弹窗 —— 这是 Tkinter 非线程安全的标准规避方式。
+
+**v2.0 起按钮按当前精修后端选命令**：`transcribe2` → `--with-transcribe2 <档位>`，
+`whisper` → `--with-whisper <档位>`，其余后端弹「无需下载权重」并解释如何切换。
+结果元组扩为 `(ok, tier, tail, kind, label, dest)`，成功弹窗按 `dest` 告知
+`models/transcribe2/<tier>/` 或 `models/whisper/<tier>/`，Transcribe 2 额外提示
+`pip install -r requirements-transcribe2.txt`；失败弹窗附对应镜像命令。
 
 ### 5.6 准备阶段反馈（2026-11-18 新增）
 
@@ -435,6 +441,36 @@ Tk 回退版不引入动画，只在字幕区插入「⏳ 正在准备，请稍�
 [待机](ui-waveform-standby.png)；整窗截图用真实 Windows 平台 `win.grab()` 生成，
 中文与 dB 读数正常。
 
+### 5.8 精修引擎选择（v2.0 / 2026-12-24 新增）
+
+**问题**：v1.x 的右上角引擎牌**硬编码** `● Whisper <档位> · 就绪`，
+`FINAL_CHOICES` 里也只有 Whisper / Confucius / 无精修。把默认 ASR 换成
+Cohere Transcribe 2 后，界面必须如实反映当前引擎，否则用户看到 Whisper
+却实际在跑（或回退到）别的后端 —— 属于**状态与实现不一致**的设计缺陷。
+
+**改动**：
+
+| 位置 | v1.x | v2.0 |
+|---|---|---|
+| `FINAL_CHOICES` 首项 | `Whisper（推荐）` | `Transcribe 2（推荐，需 PyTorch）` |
+| Whisper 项标签 | `Whisper（推荐）` | `Whisper（免额外依赖）` |
+| 引擎牌 `_sync_engine_pill()` | 恒显 `Whisper <档位>` | 按 `FINAL.value(v_final)` 显示 `Transcribe 2 2B` / `Transcribe 2 Nano` / `Whisper <档位>` / `Confucius` / `仅流式草稿` |
+| 高级设置分组 | 无 | 新增 **Transcribe 2** 组：档位、设备、`verbatim`/`clean`、短句语种提示 |
+| 「下载权重…」 | 只下 Whisper | 按后端选 `--with-transcribe2` / `--with-whisper` |
+| 高级面板底部说明 | 「Whisper 模型从哪来？」 | 「模型从哪来？」+ 两套权重目录 + 可选依赖与回退说明 |
+
+**可访问性**：新增的两个下拉沿用既有 `QComboBox` / `QListView` QSS，
+未引入新的硬编码色值或字号；档位标签里带体积（`4.0GB` / `870MB`），
+颜色不是唯一编码（同时有文字与体积），符合 8.2 的合规项。
+
+**状态一致性**：`t2_*` 四个键全部加进 `settings.UI_KEYS`，否则
+`save_settings()` 会静默丢弃；`live_ui._sanitize()` 对 `t2_model` /
+`t2_transcript_mode` 做白名单校验，非法值回落到 `cohere-transcribe-2.0` /
+`verbatim`。这是 10.1 节所列「三个静默失效陷阱」的第 1、3 条。
+
+**未改**：流式草稿层（Paraformer）、波形控件、字幕渲染、状态条优先级 ——
+Transcribe 2 是离线精修后端，不改变「边听边出字」的交互语义。
+
 ---
 
 ## 6. 交互流程
@@ -463,6 +499,10 @@ Tk 回退版不引入动画，只在字幕区插入「⏳ 正在准备，请稍�
 ### 6.4 Whisper 档位选择
 
 6 档 + 「自定义路径…」。选具体档位才覆盖 `whisper_model`；选自定义时保留高级设置里填的路径。设计动机写在代码注释里：权重 2.9GB 超 GitHub 单文件 100MB 上限，**不能进仓库**，所以必须让被分享者自己选档位并有一键下载入口，而不是对着 HF 报错猜。
+
+**v2.0 补充**：Transcribe 2 的两个档位（4.0GB / 870MB）放在**高级设置**而非主面板下拉 ——
+主面板已有「精修后端」+「Whisper 档位」两组控件，再加第三个下拉会挤占 1200px 宽度。
+档位仍在主面板通过「下载权重…」按钮被感知，体积写在下拉标签里。
 
 ---
 
@@ -610,11 +650,12 @@ Tk 回退版不引入动画，只在字幕区插入「⏳ 正在准备，请稍�
 | `tiny 72MB` | `tiny` | 72 MB | 最省，准确率最低 |
 | `自定义路径…` | `__custom__` | — | 保留高级设置里填的路径，不覆盖 |
 
-## 附录 B · 高级设置字段（21 项 + 2 开关）
+## 附录 B · 高级设置字段（25 项 + 2 开关）
 
 | 分组 | 字段 |
 |---|---|
 | Whisper | `whisper_model` · `whisper_device` · `whisper_compute` · `download_root` · `beam_size` |
+| Transcribe 2（v2.0） | `t2_model` · `t2_device` · `t2_transcript_mode` · `t2_short_language` |
 | Confucius | `confucius_url` · `confucius_dir` |
 | 文本 | `hot_word` · `ollama_url` · `translate_model` · `translate_timeout` |
 | 分人 | `speaker_threshold` · `speaker_names` |
@@ -626,11 +667,12 @@ Tk 回退版不引入动画，只在字幕区插入「⏳ 正在准备，请稍�
 
 字段类型：`int` / `float` / `str` / `choice`，由 `_coerce()` 统一转换并容错（解析失败回退 0 / False）。
 
-## 附录 C · `settings.py` 的 `UI_KEYS`（33 项）
+## 附录 C · `settings.py` 的 `UI_KEYS`（37 项）
 
 ```
 language, script, translate, timestamps, final, num_speakers,
-whisper_model, whisper_device, whisper_compute, beam_size, download_root,
+whisper_model, whisper_device, whisper_compute, beam_size,
+t2_model, t2_device, t2_transcript_mode, t2_short_language, download_root,
 confucius_url, confucius_dir, hot_word, speaker_threshold, speaker_names,
 outdir, formats, duration, silence_warn, vad_min_silence, translate_model,
 ollama_url, translate_timeout, no_streaming, enroll, save_voices, simulate,

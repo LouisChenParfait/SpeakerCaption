@@ -64,10 +64,14 @@ def parse_args(argv=None):
                    help="退出时把声纹存到该路径（默认 <outdir>/voices.json）")
 
     g = p.add_argument_group("ASR / 文本")
-    g.add_argument("--final", choices=["none", "whisper", "confucius",
-                                       "confucius-local"], default="whisper",
-                   help="句末精修后端；none=只用流式草稿（延迟最低、无标点）；"
-                        "confucius-local=进程内直调 Confucius，不用先起 7861 服务")
+    g.add_argument("--final", choices=["none", "transcribe2", "whisper",
+                                       "confucius", "confucius-local"],
+                   default="transcribe2",
+                   help="句末精修后端；transcribe2=Cohere Transcribe 2（Apache 2.0，"
+                        "需 torch + transformers>=5.27，缺依赖/权重时自动回退 whisper 并打印提示）；"
+                        "none=只用流式草稿（延迟最低、无标点）；"
+                        "confucius-local=进程内直调 Confucius，不用先起 7861 服务。\n"
+                        "注意：流式草稿层始终是 sherpa-onnx Paraformer，Transcribe 2 无原生流式。")
     g.add_argument("--no-streaming", action="store_true",
                    help="关掉流式草稿，只在整句说完才出字")
     g.add_argument("--language", default="auto",
@@ -95,6 +99,14 @@ def parse_args(argv=None):
                    help="Whisper 权重目录；留空则用工程内 models/whisper/<档位>，"
                         "或回退到 HuggingFace 自动下载")
     g.add_argument("--beam-size", type=int, default=5)
+    g.add_argument("--t2-model", default="cohere-transcribe-2.0",
+                   choices=["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"],
+                   help="Cohere Transcribe 2 档位（2B / 450M Nano）")
+    g.add_argument("--t2-device", default="auto", choices=["auto", "cuda", "cpu"])
+    g.add_argument("--t2-transcript-mode", default="verbatim",
+                   choices=["verbatim", "clean"])
+    g.add_argument("--t2-short-language", default="auto",
+                   help="短于 4 秒的 VAD 片段用的语种提示（auto/zh/en/...）")
     g.add_argument("--paraformer-dir", default=str(MODELS / "streaming-paraformer"))
 
     g = p.add_argument_group("VAD")

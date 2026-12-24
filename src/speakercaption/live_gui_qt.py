@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
                                QVBoxLayout, QWidget)
 
 from .live_gui import (ADVANCED_FIELDS, COUNT, DEVICE, FINAL, LANG, SCRIPT,
-                       WHISPER, WHISPER_CUSTOM, LiveDisplay, _coerce)
+                       T2, WHISPER, WHISPER_CUSTOM, LiveDisplay, _coerce)
 from .outputs import stamp
 from .wave_meter import (BIN_SEC, MODE_FILE as WM_FILE, MODE_LIVE as WM_LIVE)
 
@@ -632,6 +632,8 @@ class PreparingState(QWidget):
 ADV_GROUPS = [
     ("Whisper", ["whisper_model", "whisper_device", "whisper_compute",
                  "download_root", "beam_size"]),
+    ("Transcribe 2", ["t2_model", "t2_device", "t2_transcript_mode",
+                     "t2_short_language"]),
     ("Confucius 精修", ["confucius_url", "confucius_dir"]),
     ("文本 / 翻译", ["hot_word", "ollama_url", "translate_model", "translate_timeout"]),
     ("分人 / 声纹", ["speaker_threshold", "speaker_names", "enroll", "save_voices"]),
@@ -713,12 +715,14 @@ class AdvancedDialog(QDialog):
         note.setObjectName("note")
         nlay = QVBoxLayout(note)
         nlay.setContentsMargins(14, 12, 14, 12)
-        nt = QLabel("Whisper 模型从哪来？")
+        nt = QLabel("模型从哪来？")
         nt.setStyleSheet("color:%s; font-weight:bold; font-size:9.5pt;" % GOLD)
-        np_ = QLabel("首次使用点主界面的「下载权重…」按档位自动下载；"
-                     "也可把同事的 models/whisper/<档位>/ 整个目录拷过来离线使用；"
-                     "高级玩家可在上方直接填自定义模型路径。国内网络可设 "
-                     "HF_ENDPOINT=https://hf-mirror.com")
+        np_ = QLabel("点主界面的「下载权重…」会按当前精修后端下载对应档位："
+                     "Transcribe 2 进 models/transcribe2/，Whisper 进 models/whisper/。"
+                     "整个 models/ 目录拷给同事即可离线使用；高级玩家可填自定义路径。"
+                     "Transcribe 2 还需 pip install -r requirements-transcribe2.txt"
+                     "（torch + transformers>=5.27），缺依赖会自动回退 Whisper 并在控制台提示。"
+                     "国内网络可设 HF_ENDPOINT=https://hf-mirror.com")
         np_.setObjectName("muted")
         np_.setStyleSheet("font-size:9pt;")
         np_.setWordWrap(True)
@@ -841,7 +845,7 @@ class MainWindow(QWidget):
         tagline.setStyleSheet("font-size:9pt;")
         hh.addWidget(tagline)
         hh.addStretch(1)
-        self.engine_pill = QLabel("● Whisper large-v3 · 就绪")
+        self.engine_pill = QLabel("● Transcribe 2 · 就绪")
         self.engine_pill.setObjectName("pill")
         hh.addWidget(self.engine_pill)
         root.addWidget(header)
@@ -902,7 +906,7 @@ class MainWindow(QWidget):
 
         row2 = QHBoxLayout()
         row2.setSpacing(10)
-        self.v_final = self._combo(FINAL, FINAL.label(self.opts.get("final", "whisper")), "final")
+        self.v_final = self._combo(FINAL, FINAL.label(self.opts.get("final", "transcribe2")), "final")
         _wm = str(self.opts.get("whisper_model") or "large-v3")
         self.v_whisper = self._combo(
             WHISPER, WHISPER.label(_wm) if _wm in WHISPER.v2l else WHISPER_CUSTOM,
@@ -1018,7 +1022,7 @@ class MainWindow(QWidget):
         self.browse_btn.clicked.connect(self._browse)
         self.adv_btn.clicked.connect(self._open_advanced)
         self.reset_btn.clicked.connect(self._restore_defaults)
-        self.dl_btn.clicked.connect(self._download_whisper)
+        self.dl_btn.clicked.connect(self._download_model)
         self._widget_map["translate"] = self.v_translate
         self._widget_map["timestamps"] = self.v_ts
         for w in (self.v_translate, self.v_ts):
@@ -1119,14 +1123,24 @@ class MainWindow(QWidget):
             self.level.clear()
 
     def _sync_engine_pill(self, running, preparing=False):
-        tier = WHISPER.value(self.v_whisper.currentText())
-        tier = "" if tier == "__custom__" else (" " + (tier or ""))
+        """右上角引擎牌跟「精修后端」走，别永远写着 Whisper。"""
+        engine = FINAL.value(self.v_final.currentText())
+        if engine == "transcribe2":
+            tier = str(self.opts.get("t2_model") or "cohere-transcribe-2.0")
+            name = "Transcribe 2 Nano" if tier.endswith("-nano") else "Transcribe 2 2B"
+        elif engine == "whisper":
+            tier = WHISPER.value(self.v_whisper.currentText())
+            name = "Whisper" if tier == "__custom__" else ("Whisper " + (tier or ""))
+        elif engine.startswith("confucius"):
+            name = "Confucius"
+        else:
+            name = "仅流式草稿"
         if preparing:
             txt, col = "● 正在加载模型…", GOLD
         elif running:
-            txt, col = "● Whisper%s · 推理中" % tier, GOLD
+            txt, col = "● %s · 推理中" % name, GOLD
         else:
-            txt, col = "● Whisper%s · 就绪" % tier, MUTED
+            txt, col = "● %s · 就绪" % name, MUTED
         if self.engine_pill.text() != txt:
             self.engine_pill.setText(txt)
             self.engine_pill.setStyleSheet("color:%s;" % col)
@@ -1152,7 +1166,7 @@ class MainWindow(QWidget):
         self.v_script.setCurrentText(SCRIPT.label(d.get("script", "simplified")))
         self.v_ts.setChecked(bool(d.get("timestamps", False)))
         self.v_lang.setCurrentText(LANG.label(d.get("language") or "auto"))
-        self.v_final.setCurrentText(FINAL.label(d.get("final", "whisper")))
+        self.v_final.setCurrentText(FINAL.label(d.get("final", "transcribe2")))
         self.v_count.setCurrentText(COUNT.label(str(d.get("num_speakers", 0))))
         _wm = str(d.get("whisper_model") or "large-v3")
         self.v_whisper.setCurrentText(WHISPER.label(_wm) if _wm in WHISPER.v2l else WHISPER_CUSTOM)
@@ -1169,26 +1183,45 @@ class MainWindow(QWidget):
             self.file_edit.setText(p)
             self._on_change()
 
-    def _download_whisper(self):
-        tier = WHISPER.value(self.v_whisper.currentText())
-        if not tier or tier == "__custom__":
-            QMessageBox.information(
-                self, "Whisper 权重",
-                "先在上方下拉里选一个档位（tiny / base / small / medium /\n"
-                "large-v3 / large-v3-turbo），再点「下载权重…」。\n\n"
-                "如果已经有一份本地模型了，去「高级设置」把「Whisper 模型」\n"
-                "填成它的完整路径即可，不用下载。")
-            return
+    def _download_model(self):
+        """按当前精修后端下载对应权重（Transcribe 2 / Whisper）。"""
         if self.controller.is_running():
             return
-        self.display.set_notice("正在下载 Whisper 权重 %s …（可继续使用界面）" % tier)
+        engine = FINAL.value(self.v_final.currentText())
+        cmd_tail = None
+        if engine == "transcribe2":
+            tier = str(self.opts.get("t2_model") or "cohere-transcribe-2.0")
+            if tier not in T2.v2l:
+                tier = "cohere-transcribe-2.0"
+            cmd_tail = ["--with-transcribe2", tier]
+            kind, label, dest = "transcribe2", "Transcribe 2", "models/transcribe2"
+        elif engine == "whisper":
+            tier = WHISPER.value(self.v_whisper.currentText())
+            if not tier or tier == "__custom__":
+                QMessageBox.information(
+                    self, "Whisper 权重",
+                    "先在上方下拉里选一个档位（tiny / base / small / medium /\n"
+                    "large-v3 / large-v3-turbo），再点「下载权重…」。\n\n"
+                    "如果已经有一份本地模型了，去「高级设置」把「Whisper 模型」\n"
+                    "填成它的完整路径即可，不用下载。")
+                return
+            cmd_tail = ["--with-whisper", tier]
+            kind, label, dest = "whisper", "Whisper", "models/whisper"
+        else:
+            QMessageBox.information(
+                self, "无需下载权重",
+                "当前后端（%s）不需要在这里下载权重。\n\n"
+                "把「精修后端」切到 Transcribe 2 或 Whisper 再点「下载权重…」。"
+                % FINAL.label(engine))
+            return
+        self.display.set_notice("正在下载 %s 权重 %s …（可继续使用界面）" % (label, tier))
         self.dl_btn.setEnabled(False)
         dl_state = self._dl_state
 
         def work():
             import subprocess
             script = ROOT / "scripts" / "download_models.py"
-            cmd = [sys.executable, str(script), "--with-whisper", tier]
+            cmd = [sys.executable, str(script)] + cmd_tail
             try:
                 p = subprocess.run(cmd, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace",
@@ -1199,9 +1232,9 @@ class MainWindow(QWidget):
                 out = "%s: %s" % (type(e).__name__, e)
                 ok = False
             tail = "\n".join([ln for ln in out.strip().splitlines() if ln.strip()][-10:])
-            dl_state["result"] = (ok, tier, tail)
+            dl_state["result"] = (ok, tier, tail, kind, label, dest)
 
-        threading.Thread(target=work, name="whisper-dl", daemon=True).start()
+        threading.Thread(target=work, name="weights-dl", daemon=True).start()
 
     # ---------- 状态条 ----------
     def _set_status(self, text, color):
@@ -1228,24 +1261,27 @@ class MainWindow(QWidget):
 
         # 下载结果回到主线程弹窗
         if self._dl_state["result"] is not None:
-            ok, tier, tail = self._dl_state["result"]
+            ok, tier, tail, kind, label, dest = self._dl_state["result"]
             self._dl_state["result"] = None
             self.dl_btn.setEnabled(not self._running)
+            flag = "--with-transcribe2" if kind == "transcribe2" else "--with-whisper"
+            extra = ("\n\n别忘了安装可选依赖：pip install -r requirements-transcribe2.txt"
+                     if kind == "transcribe2" else "")
             if ok:
-                self.display.set_notice("Whisper %s 已下载到 models/whisper/%s/" % (tier, tier))
+                self.display.set_notice("%s %s 已下载到 %s/%s/" % (label, tier, dest, tier))
                 QMessageBox.information(
-                    self, "Whisper 权重",
-                    "档位 %s 下载完成。\n\n位置：models/whisper/%s/\n\n"
-                    "这个目录可以整个拷给同事，拷过去就完全离线可用。\n\n%s"
-                    % (tier, tier, tail))
+                    self, "%s 权重" % label,
+                    "档位 %s 下载完成。\n\n位置：%s/%s/\n\n"
+                    "这个目录可以整个拷给同事，拷过去就完全离线可用。%s\n\n%s"
+                    % (tier, dest, tier, extra, tail))
             else:
-                self.display.set_notice("Whisper %s 下载失败（详见弹窗）" % tier)
+                self.display.set_notice("%s %s 下载失败（详见弹窗）" % (label, tier))
                 QMessageBox.critical(
-                    self, "Whisper 权重下载失败",
+                    self, "%s 权重下载失败" % label,
                     "档位 %s 下载失败。\n\n%s\n\n"
                     "国内网络可改用镜像：\n"
-                    "python scripts/download_models.py --with-whisper %s "
-                    "--endpoint https://hf-mirror.com" % (tier, tail, tier))
+                    "python scripts/download_models.py %s %s "
+                    "--endpoint https://hf-mirror.com" % (tier, tail, flag, tier))
 
         if snap["dirty"]:
             html_parts = []

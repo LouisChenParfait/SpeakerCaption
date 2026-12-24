@@ -7,8 +7,12 @@ soundfile>=0.12
 sherpa-onnx>=1.10.28
 
 # Optional ASR backends
-faster-whisper>=1.0.0        # --asr whisper (default)
+faster-whisper>=1.0.0        # --asr whisper (fallback / zero-extra-dependency option)
 httpx>=0.24                  # --asr confucius (HTTP client only)
+# --asr transcribe2 (default) needs PyTorch + transformers>=5.27 and ~4 GB of
+# weights; kept in a SEPARATE file so the CPU-only core install stays lean.
+# See requirements-transcribe2.txt. Missing it falls back to faster-whisper
+# with a prominent warning.
 
 # Optional quality / convenience
 soxr>=0.3.0                  # higher-quality resampling for 44.1k/48k input

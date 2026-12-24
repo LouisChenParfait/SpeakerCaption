@@ -35,6 +35,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MODELS = ROOT / "models"
 WHISPER_HOME = MODELS / "whisper"
+TRANSCRIBE2_HOME = MODELS / "transcribe2"
+
+# Cohere Transcribe 2 (Apache 2.0, HF Transformers >= 5.27.0).
+# Unlike faster-whisper these are native HF repos: model.safetensors + configs,
+# no CTranslate2 conversion. Tier -> HF repo id.
+TRANSCRIBE2_REPOS = {
+    "cohere-transcribe-2.0": "CohereLabs/cohere-transcribe-2.0",
+    "cohere-transcribe-2.0-nano": "CohereLabs/cohere-transcribe-2.0-nano",
+}
 
 # faster-whisper 支持的档位 -> 权重体积（字节，仅用于提示）
 WHISPER_SIZES = {
@@ -186,3 +195,85 @@ def resolve_whisper(name: str, download_root: str | None = None):
 def describe(name: str = "large-v3") -> str:
     """一行式说明，给 GUI 状态栏和文档用。"""
     return "%s（约 %s）" % (name, size_of(name))
+
+
+# ---------------------------------------------------------------------------
+# Cohere Transcribe 2 -- native Hugging Face repos (Apache 2.0)
+# ---------------------------------------------------------------------------
+def is_transcribe2_dir(path: Path) -> bool:
+    """目录里是否像一个完整的 HF Transformers 版 Transcribe 2 权重。"""
+    try:
+        if not path.is_dir():
+            return False
+        return ((path / "model.safetensors").exists()
+                and (path / "config.json").exists()
+                and (path / "tokenizer.json").exists())
+    except OSError:
+        return False
+
+
+def find_transcribe2_in_hf_cache(tier: str) -> Path | None:
+    """在 HF Hub 缓存里找已下载过的 snapshot（避免重复下载 4 GB）。"""
+    repo = TRANSCRIBE2_REPOS.get(tier)
+    if not repo:
+        return None
+    snaps = hf_cache_dir() / ("models--" + repo.replace("/", "--")) / "snapshots"
+    if not snaps.is_dir():
+        return None
+    for snap in sorted(snaps.glob("*")):
+        if is_transcribe2_dir(snap):
+            return snap
+    return None
+
+
+def transcribe2_repo(tier_or_repo: str) -> str:
+    return TRANSCRIBE2_REPOS.get(str(tier_or_repo).strip(), str(tier_or_repo).strip())
+
+
+def resolve_transcribe2(name: str, download_root: str | None = None):
+    """解析 Transcribe 2 权重来源，返回 ``(source, origin)``。
+
+    ``source`` 可以直接传给 ``AutoProcessor.from_pretrained`` /
+    ``AutoModelForSpeechSeq2Seq.from_pretrained``；本地目录优先，
+    否则返回 HF repo id 交给 Hub 自己缓存 / 下载。
+
+    顺序：显式路径 > download_root > 工程内 models/transcribe2/<档位>
+          > HF Hub 缓存 snapshot > HF repo id（在线兜底）
+    """
+    name = (name or "cohere-transcribe-2.0").strip()
+    repo = transcribe2_repo(name)
+
+    # HF repo id 是 "org/name" 形式：只有一段 "/"，不是 Windows 盘符或相对路径。
+    _is_repo_id = (name.count("/") == 1 and "\\" not in name
+                   and not name.startswith(".")
+                   and not (len(name) > 1 and name[1] == ":"))
+    if _is_repo_id:
+        return name, "hub"
+
+    # 1) 显式本地路径：用户明确指定了就必须尊重，不存在也不静默换别的模型
+    if _looks_like_path(name):
+        p = Path(name).expanduser()
+        if is_transcribe2_dir(p) or p.is_dir():
+            return str(p.resolve()), "local"
+        return None, "missing"
+
+    # 2) download_root 直接指向的目录
+    if download_root:
+        d = Path(download_root).expanduser()
+        if is_transcribe2_dir(d):
+            return str(d.resolve()), "local"
+        if is_transcribe2_dir(d / name):
+            return str((d / name).resolve()), "local"
+
+    # 3) 工程内目录（下载脚本的目标位置，可整包拷走离线用）
+    local = TRANSCRIBE2_HOME / name
+    if is_transcribe2_dir(local):
+        return str(local.resolve()), "local"
+
+    # 4) HF Hub 缓存
+    hit = find_transcribe2_in_hf_cache(name)
+    if hit:
+        return str(hit), "hf-cache"
+
+    # 5) 交给 HF Hub 自动缓存 / 下载
+    return repo, "hub"

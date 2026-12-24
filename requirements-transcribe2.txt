@@ -1,0 +1,23 @@
+# Optional backend: Cohere Transcribe 2 (Apache 2.0 open weights, 14 languages)
+# Install:  pip install -r requirements-transcribe2.txt
+#
+# Python 3.11+ is required by Transformers 5.27.0, the first release with
+# native CohereTranscribe support (no trust_remote_code needed).
+#
+# On Windows, `pip install torch` resolves to the CPU-only build. Install a
+# CUDA build FIRST from the official PyTorch index (torch and torchaudio
+# versions must match), e.g.:
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu130
+#
+# If torchaudio complains about missing FFmpeg DLLs on Windows, note that this
+# backend always feeds a 16 kHz mono numpy array to the processor, so the
+# audio-decoding path can be avoided; see docs/DEVLOG.md for the local notes.
+#
+# Weights are NOT installed by pip. Download once into the project:
+#   python scripts/download_models.py --with-transcribe2
+#   python scripts/download_models.py --with-transcribe2 cohere-transcribe-2.0-nano
+#
+# Missing this optional stack is not fatal: build_asr() falls back to
+# faster-whisper and prints a prominent warning instead of silently switching.
+transformers[torch,audio]>=5.27.0
+huggingface_hub>=0.26.0

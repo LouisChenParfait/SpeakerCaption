@@ -11,7 +11,14 @@
 
 Both write `txt / srt / json / rttm`. The whole pipeline runs locally: no audio is uploaded and no proprietary service is required.
 
-**Requirements**: Python 3.10+ · Windows / macOS / Linux · core diarization is CPU-only (~35 MB of models) · an NVIDIA GPU speeds up the end-of-utterance refinement pass. The code is Apache-2.0; model weights keep their own upstream licenses.
+**Requirements**: Python 3.10+ (3.11+ for the default ASR backend) · Windows / macOS / Linux · core diarization is CPU-only (~35 MB of models) · an NVIDIA GPU speeds up the end-of-utterance refinement pass. The code is Apache-2.0; model weights keep their own upstream licenses.
+
+> **Since v2.0 the default ASR backend is [Cohere Transcribe 2](https://cohere.com/blog/transcribe-2)**
+> (open weights, Apache 2.0, 14 languages). It only handles the **end-of-utterance refinement /
+> offline transcription**; the "text as you hear it" streaming draft layer remains sherpa-onnx
+> Paraformer, because Transcribe 2 has no native streaming. If PyTorch / transformers>=5.27 /
+> weights are missing, the program prints a prominent warning and falls back to Whisper — never
+> a silent engine switch.
 
 ```
 audio -> pyannote segmentation -> CAM++ embeddings -> clustering -> (speaker, start, end)
@@ -24,9 +31,10 @@ audio -> pyannote segmentation -> CAM++ embeddings -> clustering -> (speaker, st
 
 - **Speaker diarization**: pyannote segmentation 3.0 + 3D-Speaker CAM++ via sherpa-onnx.
   Pure ONNX Runtime, **runs on CPU**, measured at 15–28x real time.
-- **Pluggable ASR**: `whisper` (faster-whisper, default, cross-platform) / `confucius`
-  (optional, talks to a Confucius4-R2T2 Chinese backend you deploy yourself) / `none`
-  (segments only, no text).
+- **Pluggable ASR**: `transcribe2` (Cohere Transcribe 2, **default**, 14 languages,
+  Apache 2.0, word-level timestamps) / `whisper` (faster-whisper, zero extra dependencies and
+  the fallback) / `confucius` (optional, a Confucius4-R2T2 Chinese backend you deploy yourself,
+  with hot words) / `none` (segments only).
 - **Any input container**: wav/flac/ogg read directly; mp3/m4a/mp4 etc. are decoded via ffmpeg.
 - **Cross-platform**: one set of commands on Windows / macOS / Linux. Offline mode needs no
   audio device at all; live mode works out of the box on Windows and needs a virtual loopback
@@ -57,10 +65,15 @@ aTrain) require **a HuggingFace token + accepting a gated-model agreement + the 
 torch/NeMo stack**, while the live side is covered by WhisperLiveKit / meetily. This project sits
 in the gap between them:
 
-**No HF token, no GPU, no torch, 35 MB of models, a one-shot `pip install` CLI** that emits all
+**No HF token, no GPU, no torch in the core pipeline, 35 MB of models, a one-shot `pip install` CLI** that emits all
 four `txt / srt / json / rttm` files with speaker labels in a single run, with ASR freely
 swappable (including a Chinese hot-word backend). The entire stack is Apache-2.0 / MIT, with no
 AGPL viral licensing.
+
+> Clarification: the **default final-pass backend** in v2.0 (Transcribe 2) does need PyTorch
+> (`requirements-transcribe2.txt`, a separate optional install), but diarization, VAD, the
+> streaming draft and the Whisper fallback still need no torch at all. Skipping the optional
+> stack is fully supported — the refinement just uses Whisper instead.
 
 The full competitor list, star/license snapshot, search methodology and risk notes are in
 [docs/RELATED_WORK.md](docs/RELATED_WORK.md) *(Chinese)*.
@@ -73,7 +86,7 @@ environment, no runtime artifacts:
 | In the repository | You provide |
 |---|---|
 | All source in `src/`, CLI entry points `live.py` / `diarize.py` | Python dependencies: `pip install -r requirements.txt` |
-| Tests in `tests/`, model and diagnostic scripts in `scripts/` | **Model weights**: 35 MB – 2.88 GB, see below |
+| Tests in `tests/`, model and diagnostic scripts in `scripts/` | **Model weights**: 35 MB – 4.0 GB, see below |
 | Docs and UI screenshots in `docs/`, license and third-party notices | Confucius4-R2T2 backend (optional, self-deployed) |
 | Windows launchers, dependency lists, ignore rules | `settings.json` (local config, created on first run) |
 
@@ -99,7 +112,13 @@ pip install -r requirements.txt
 python scripts/download_models.py
 # 2) For live mode (live.py): also VAD + streaming ASR (~232 MB)
 python scripts/download_models.py --with-live
-# 3) To get text: Whisper weights (2.88 GB; smaller tiers below)
+# 3) v2.0 default backend: Transcribe 2 (optional deps + ~4.0 GB weights)
+pip install -r requirements-transcribe2.txt
+python scripts/download_models.py --with-transcribe2
+# Tight on VRAM/bandwidth? Use Nano (~870 MB) instead:
+# python scripts/download_models.py --with-transcribe2 cohere-transcribe-2.0-nano
+# Skipping these two is fine: a prominent warning and Whisper fallback kick in.
+# 4) To use Whisper refinement directly (2.88 GB; smaller tiers below)
 python scripts/download_models.py --with-whisper large-v3
 
 python scripts/check_env.py                  # optional: environment check
@@ -131,13 +150,47 @@ arguments only prints usage and exits** — use `run_live.bat` for the GUI.
 
 ### Where do the models come from? (read this first)
 
-**We do not assume Whisper is already installed on your machine.** The flow is:
+**We do not assume any ASR model is already installed on your machine.** The flow is:
 
 | Thing | Where it comes from | Who handles it |
 |---|---|---|
-| `faster-whisper` **code** | PyPI (`pip install -r requirements.txt`) | pip, a few seconds |
+| `faster-whisper` / `transformers` **code** | PyPI (base / optional requirements) | pip; the optional stack is separate |
 | Whisper **weights** | HuggingFace (MIT) | downloaded on first use, or placed manually |
+| **Transcribe 2 weights** | HuggingFace (Apache 2.0) | `--with-transcribe2`, ~4.0 GB / 870 MB |
 | Diarization / VAD / streaming ASR models | GitHub Release + HF mirror | `scripts/download_models.py` |
+
+#### Default backend: Cohere Transcribe 2
+
+`--asr transcribe2` (`--final transcribe2` for the live pipeline) is the default since v2.0.
+Both tiers are Apache 2.0 and ship as a single `model.safetensors`:
+
+| Tier | Parameters | Size | VRAM note |
+|---|---|---|---|
+| `cohere-transcribe-2.0` | 2B (BF16) | **4.00 GB** | comfortable on a 24 GB card; CPU works but is slow |
+| `cohere-transcribe-2.0-nano` | 450M (BF16) | **870 MB** | laptops / limited VRAM |
+
+```bash
+pip install -r requirements-transcribe2.txt           # torch + transformers>=5.27 (Python 3.11+)
+python scripts/download_models.py --with-transcribe2  # -> models/transcribe2/<tier>/
+```
+
+Per the official model card: 14 languages (including Mandarin, Japanese, Korean, Arabic),
+automatic language detection, `verbatim` / `clean` transcript modes, 10 ms word-level
+timestamps from the same encoder pass (no separate aligner), and no hallucinated text on
+silence. **Explicitly unsupported**: native streaming, speaker diarization, custom
+vocabulary / keyword prompting, and speech translation. The first two are covered by this
+project's Paraformer + speaker-embedding pipeline; hot words remain a Confucius backend feature.
+
+Automatic language detection degrades slightly on clips under 4 s; the model card recommends
+passing a language explicitly or merging short segments. `--t2-short-language zh` (or the GUI's
+"short-clip language hint") applies only to short clips and does not lock long, possibly
+code-switched speech into one language.
+
+**Missing dependencies never prevent startup**: `build_asr()` catches the absent optional stack,
+prints `Transcribe 2 unavailable, falling back to Whisper` with the install command, then runs
+Whisper normally.
+
+#### Whisper weights (the fallback backend)
 
 Pick one of three ways to get the weights:
 
@@ -372,7 +425,12 @@ result back.
 | CAM++ speaker embedding | `models/3dspeaker_speech_campplus_*.onnx` | 27 MB |
 | pyannote segmentation | `models/sherpa-onnx-pyannote-segmentation-3-0/` | small |
 | Streaming Paraformer | `models/streaming-paraformer/` | small |
+| **Transcribe 2 (v2.0 default)** | **project `models/transcribe2/<tier>/` first, otherwise HF Hub** | **870 MB / 4.00 GB** |
 | **Whisper (optional)** | **project `models/whisper/<tier>/` first, otherwise HF cache** | **72 MB – 2.88 GB** |
+
+Transcribe 2 uses the native HF repo layout (`model.safetensors` + `config.json` + tokenizer).
+`--with-transcribe2` downloads into the project; `resolve_transcribe2()` searches
+**explicit path -> `models/transcribe2/<tier>/` -> HF Hub cache snapshot -> HF repo id online**.
 
 Whisper weights can be in **two places**, searched in this order:
 
@@ -407,10 +465,11 @@ only when you click **Start**:
 | Script | Simplified Chinese | Can switch to `Traditional Chinese` / `as-is` (no conversion) |
 | Timestamps | off | Prefixes each line in `.txt` and in the window with `[mm:ss.s]` |
 | Audio language | auto-detect | Can be forced to `Chinese` / `English` |
-| Final-pass backend | Whisper | Can be **Confucius local (no service)** / Confucius service / streaming draft only |
+| Final-pass backend | **Transcribe 2 (recommended, needs PyTorch)** | Whisper / **Confucius local (no service)** / Confucius service / streaming draft only; the engine pill follows the choice |
 | Speaker count | auto | Pick 2 for a two-person podcast, the real count for a meeting; **choose "Single speaker (no diarization)" when only one person talks** |
 | Whisper tier | large-v3 | Size vs speed/accuracy trade-off table, with a "Download weights..." button |
-| Advanced | — | Whisper model & device, **Confucius project directory**, hot words, Ollama URL & translation model, output directory, thresholds, duration, etc. |
+| Download weights... | — | **Picks the script by the active backend**: Transcribe 2 -> `models/transcribe2/`, Whisper -> `models/whisper/` |
+| Advanced | — | New **Transcribe 2** group: tier (2B / Nano), device, `verbatim`/`clean` mode, short-clip language hint; plus Whisper device & path, **Confucius project directory**, hot words, Ollama URL & translation model, output directory, thresholds, duration, etc. |
 
 The top of the window also has a **mode switch**: live capture (system audio) / transcribe file
 (audio & video). The last used mode is remembered for the next launch.
@@ -536,7 +595,7 @@ across meetings.
 
 **Known limitations**: overlapping speakers (interruptions) are assigned to one of them; when
 each person only says one or two lines the centroids are unstable and error rates exceed offline
-global clustering; the raw streaming draft has no punctuation until `--final whisper/confucius`
+global clustering; the raw streaming draft has no punctuation until `--final transcribe2/whisper/confucius`
 adds it. For the most reliable labels, re-run the recorded audio through `diarize.py` after the
 meeting.
 
@@ -622,7 +681,11 @@ In single-speaker mode `*.txt` / `*.srt` are **pure subtitles with no speaker pr
 | `--num-speakers` | `-1` | Known speaker count; `-1` estimates; `1` equals single-speaker mode |
 | `--single-speaker` | off | Shortcut for solo streams: skip the embedding model, emit pure subtitles (live mode) |
 | `--threshold` | `0.7` | Clustering threshold for automatic estimation; higher -> fewer speakers |
-| `--asr` | `whisper` | `none` / `whisper` / `confucius` / `confucius-local` |
+| `--asr` | `transcribe2` | `none` / `transcribe2` / `whisper` / `confucius` / `confucius-local`; live pipeline uses `--final` |
+| `--t2-model` | `cohere-transcribe-2.0` | Or `cohere-transcribe-2.0-nano` (870 MB); a local HF model dir also works |
+| `--t2-device` | `auto` | `auto` / `cuda` / `cpu` |
+| `--t2-transcript-mode` | `verbatim` | `clean` removes fillers/repetitions; `verbatim` keeps them |
+| `--t2-short-language` | `auto` | Language hint for clips < 4 s (`zh` / `en` / ...); long clips unaffected |
 | `--whisper-model` | `large-v3` | `medium` / `small` / a local path; smaller = faster, less VRAM |
 | `--whisper-device` | `auto` | `auto` / `cuda` / `cpu`; falls back to CPU if CUDA init fails |
 | `--language` | `auto` | Auto-detect; forcing `zh` translates English speech into Chinese, use with care |
@@ -654,6 +717,11 @@ and the whole pipeline finished in 10.37 s. Whisper occasionally emits Tradition
 Chinese; `--script simplified` (the default) fixes that with OpenCC, and `--script traditional`
 keeps them.
 
+> These are **v1.x / Whisper refinement** measurements. The v2.0 default backend (Transcribe 2)
+> requires an extra PyTorch + transformers>=5.27 install and a 4 GB weight download; no
+> end-to-end accuracy/latency benchmark was run on this machine at release time. See the
+> [official model card](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) for its WER.
+
 **Live mode** (`live.py --final whisper`): replaying the same four-speaker Chinese audio at
 real-time pace produced 7 VAD utterances and correctly separated 4 speakers; first character
 0.06 s average / 0.13 s max after speech onset, finalisation 0.29 s average / 0.56 s max. On the
@@ -670,6 +738,8 @@ opened in 0.08 s and exited cleanly. See [docs/DEVLOG.md](docs/DEVLOG.md) §14 *
 | Silero VAD ONNX (live mode) | MIT | no, `--with-live` downloads it |
 | Streaming Paraformer zh-en int8 (live mode) | Apache-2.0 / see model card | no, `--with-live` downloads it |
 | sherpa-onnx / faster-whisper | Apache-2.0 / MIT | no, installed via pip |
+| Cohere Transcribe 2 / Nano **weights** | Apache-2.0 | no, `--with-transcribe2` downloads them (4.0 GB / 870 MB) |
+| Hugging Face Transformers | Apache-2.0 | no, pip (optional stack) |
 | Confucius4-R2T2 code | Apache-2.0 | no, deployed by the user |
 | Confucius4-R2T2 **model weights** | **NetEase Model Use License (not OSI)** | **never distributed** |
 
@@ -731,9 +801,18 @@ several people together. The program now votes over 3-second windows; if it is s
   continues.
 - The Chinese streaming Paraformer only understands Chinese; on purely English speech the yellow
   draft is hidden automatically and the refined text is authoritative.
+- **Transcribe 2 is not a streaming model**: it only refines complete utterances / offline files,
+  so it does not improve time-to-first-character. The 8,700x real-time figure in the launch post is
+  offline long-audio throughput, not live latency.
+- Transcribe 2 has no custom vocabulary / hot words and no speaker diarization; use the Confucius
+  backend for terminology correction. Although the model provides word-level timestamps, the
+  output layer currently writes srt with **segment-level** timestamps.
+- Automatic language detection is slightly weaker on clips under 4 s; the short-clip language hint
+  only affects short clips and does not lock long clips into one language.
 
 ## Roadmap
 
+- [x] **v2.0: default ASR engine upgraded to Cohere Transcribe 2** (Paraformer streaming layer and Whisper fallback retained)
 - [x] Wire up the live captioning pipeline (`live.py`: system audio -> streaming text -> online diarization)
 - [x] Speaker enrolment (live `--enroll` / `--save-voices`, stable labels across runs)
 - [x] Live window options panel (translation / script / timestamps / language / backend / count, persisted)
@@ -765,4 +844,6 @@ points.
 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
 [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) (MIT),
 [modelscope/3D-Speaker](https://github.com/modelscope/3D-Speaker) (Apache-2.0),
-[SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT).
+[SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper) (MIT),
+[CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+and [Hugging Face Transformers](https://github.com/huggingface/transformers) (Apache-2.0).

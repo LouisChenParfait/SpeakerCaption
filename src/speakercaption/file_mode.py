@@ -58,6 +58,8 @@ class FileTranscriber:
                  translate=False, translate_model="auto", ollama_url=None,
                  hot_word="", confucius_dir=None, whisper_model="large-v3",
                  whisper_device="auto", whisper_compute="auto", beam_size=5,
+                 t2_model="cohere-transcribe-2.0", t2_device="auto",
+                 t2_transcript_mode="verbatim", t2_short_language="auto",
                  threshold=0.7, merge_gap=0.3, timestamps=False,
                  formats=("txt", "srt", "json", "rttm"), speaker_names="",
                  progress=None, stem=None, models_dir=None, wave_meter=None,
@@ -78,6 +80,10 @@ class FileTranscriber:
         self.whisper_model = whisper_model
         self.whisper_device = whisper_device
         self.whisper_compute = whisper_compute
+        self.t2_model = t2_model
+        self.t2_device = t2_device
+        self.t2_transcript_mode = t2_transcript_mode
+        self.t2_short_language = t2_short_language
         self.beam_size = beam_size
         self.threshold = threshold
         self.merge_gap = merge_gap
@@ -177,6 +183,11 @@ class FileTranscriber:
                     beam_size=self.beam_size,
                     confucius_dir=self.confucius_dir,
                     hot_word=self.hot_word,
+                    t2_model=self.t2_model,
+                    t2_device=self.t2_device,
+                    t2_transcript_mode=self.t2_transcript_mode,
+                    t2_short_language=self.t2_short_language,
+                    allow_fallback=True,
                 )
                 for i, s in enumerate(segments, 1):
                     if s.speaker is None:

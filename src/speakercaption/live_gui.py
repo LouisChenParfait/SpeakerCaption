@@ -67,10 +67,22 @@ MODE_FILE = "file"
 LANG_CHOICES = [("自动检测", "auto"), ("中文", "zh"), ("英文", "en")]
 SCRIPT_CHOICES = [("简体中文", "simplified"), ("繁体中文", "traditional"),
                   ("保持原样", "as-is")]
-FINAL_CHOICES = [("Whisper（推荐）", "whisper"),
+FINAL_CHOICES = [("Transcribe 2（推荐，需 PyTorch）", "transcribe2"),
+                 ("Whisper（免额外依赖）", "whisper"),
                  ("Confucius 本地（免启服务）", "confucius-local"),
                  ("Confucius 服务", "confucius"),
                  ("仅流式草稿", "none")]
+
+# Cohere Transcribe 2 档位：2B BF16 约 4.0 GB，Nano 450M 约 870 MB。
+# 权重是 Apache 2.0，但体积远超 GitHub 单文件上限，仍需用户自己下载。
+T2_TIERS = [
+    ("cohere-transcribe-2.0", "4.0GB", "2B 最准"),
+    ("cohere-transcribe-2.0-nano", "870MB", "450M 轻量"),
+]
+T2_CHOICES = [("%s %s %s" % (t, s, d), t) for t, s, d in T2_TIERS]
+T2_MODE_CHOICES = [("逐字稿 verbatim（保留语气词）", "verbatim"),
+                   ("干净稿 clean（去语气词/重复）", "clean")]
+T2_SHORT_LANG_CHOICES = [("自动检测", "auto"), ("中文", "zh"), ("英文", "en")]
 COUNT_CHOICES = [("自动", "0"), ("单人（不分人）", "1"),
                  ("2 人", "2"), ("3 人", "3"), ("4 人", "4"),
                  ("5 人", "5"), ("6 人", "6")]
@@ -125,6 +137,9 @@ FINAL = Choices(FINAL_CHOICES)
 COUNT = Choices(COUNT_CHOICES)
 DEVICE = Choices(DEVICE_CHOICES)
 WHISPER = Choices(WHISPER_CHOICES)
+T2 = Choices(T2_CHOICES)
+T2_MODE = Choices(T2_MODE_CHOICES)
+T2_SHORT_LANG = Choices(T2_SHORT_LANG_CHOICES)
 
 
 class LiveDisplay:
@@ -284,6 +299,10 @@ ADVANCED_FIELDS = [
     ("whisper_compute", "计算精度", "str", None),
     ("download_root", "Whisper 权重目录（留空=工程内/自动下载）", "str", None),
     ("beam_size", "beam size", "int", None),
+    ("t2_model", "Transcribe 2 档位", "choice", T2),
+    ("t2_device", "Transcribe 2 推理设备", "choice", DEVICE),
+    ("t2_transcript_mode", "Transcribe 2 文稿模式", "choice", T2_MODE),
+    ("t2_short_language", "短句语种提示(<4秒)", "choice", T2_SHORT_LANG),
     ("confucius_url", "Confucius 服务地址", "str", None),
     ("confucius_dir", "Confucius 项目目录", "str", None),
     ("hot_word", "热词（逗号分隔）", "str", None),

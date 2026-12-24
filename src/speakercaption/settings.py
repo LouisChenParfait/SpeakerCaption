@@ -15,6 +15,7 @@ from pathlib import Path
 UI_KEYS = (
     "language", "script", "translate", "timestamps", "final", "num_speakers",
     "whisper_model", "whisper_device", "whisper_compute", "beam_size",
+    "t2_model", "t2_device", "t2_transcript_mode", "t2_short_language",
     "download_root",
     "confucius_url", "confucius_dir", "hot_word", "speaker_threshold",
     "speaker_names",

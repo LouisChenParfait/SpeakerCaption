@@ -11,8 +11,14 @@
 
 两者都输出 `txt / srt / json / rttm`。整条链路在本地跑，不上传音频、不依赖任何私有服务。
 
-**环境**：Python 3.10+ · Windows / macOS / Linux · 核心分人纯 CPU 即可（约 35 MB 模型）·
-有 NVIDIA 显卡时句末精修更快。代码采用 Apache-2.0，各模型权重遵循各自的上游许可。
+**环境**：Python 3.10+（默认 ASR 后端需 3.11+）· Windows / macOS / Linux ·
+核心分人纯 CPU 即可（约 35 MB 模型）· 有 NVIDIA 显卡时句末精修更快。
+代码采用 Apache-2.0，各模型权重遵循各自的上游许可。
+
+> **v2.0 起默认 ASR 换成 [Cohere Transcribe 2](https://cohere.com/blog/transcribe-2)**
+> （Apache 2.0 开放权重，14 语言）。它只在**整句说完后的精修 / 离线转写**里工作；
+> 「边听边出字」的流式草稿层仍是 sherpa-onnx Paraformer —— Transcribe 2 没有原生流式能力。
+> 缺 PyTorch / transformers≥5.27 / 权重时会**醒目提示并回退 Whisper**，不会静默换引擎。
 
 ```
 音频 → pyannote 分段 → CAM++ 声纹 → 聚类 → (说话人, 起, 止)
@@ -24,8 +30,9 @@
 
 - **说话人分离**：pyannote segmentation 3.0 + 3D-Speaker CAM++，经 sherpa-onnx 跑；
   纯 ONNX Runtime，**CPU 即可运行**，实测 15~28 倍实时。
-- **ASR 可插拔**：`whisper`（faster-whisper，默认，跨平台）/ `confucius`
-  （可选，连接用户自行部署的 Confucius4-R2T2 中文高质量后端）/ `none`（只出分段）。
+- **ASR 可插拔**：`transcribe2`（Cohere Transcribe 2，**默认**，14 语言、Apache 2.0、
+  词级时间戳）/ `whisper`（faster-whisper，零额外依赖、缺 torch 时的回退）/
+  `confucius`（可选，用户自行部署的 Confucius4-R2T2 中文高质量后端，带热词）/ `none`。
 - **任意输入容器**：wav/flac/ogg 直接读；mp3/m4a/mp4 等自动走 ffmpeg 解码。
 - **跨平台**：Windows / macOS / Linux 同一套命令。离线模式不依赖任何音频设备；
   实时模式 Windows 开箱即用，其它平台配虚拟回环设备即可。
@@ -51,9 +58,13 @@
 aTrain）都要求 **HuggingFace token + 接受 gated 模型协议 + torch/NeMo 全家桶**，
 实时方向又有 WhisperLiveKit / meetily 占满。本项目占的是中间的空位：
 
-**不用 HF token、不用 GPU、不用 torch、35 MB 模型、`pip install` 即用的一次性 CLI**，
+**不用 HF token、不用 GPU、核心链路不用 torch、35 MB 模型、`pip install` 即用的一次性 CLI**，
 并且一次出齐 `txt / srt / json / rttm` 四份带说话人标记的文稿，ASR 可任意替换
 （含中文热词后端）。全链路 Apache-2.0 / MIT，无 AGPL 传染性。
+
+> 澄清：v2.0 的**默认句末精修后端** Transcribe 2 需要 PyTorch（`requirements-transcribe2.txt`，
+> 独立可选），但**分人、VAD、流式草稿、Whisper 回退**这条核心链路仍完全不依赖 torch；
+> 不装可选依赖照常能跑，只是精修走 Whisper。
 
 完整竞品清单、star/许可快照、检索依据与风险规避见 [docs/RELATED_WORK.md](docs/RELATED_WORK.md)。
 
@@ -64,7 +75,7 @@ aTrain）都要求 **HuggingFace token + 接受 gated 模型协议 + torch/NeMo 
 | 在仓库里 | 需要你自己准备 |
 |---|---|
 | 全部源码 `src/`、命令行入口 `live.py` / `diarize.py` | Python 依赖：`pip install -r requirements.txt` |
-| 测试 `tests/`、模型与诊断脚本 `scripts/` | **模型权重**：35 MB ~ 2.88 GB，见下节 |
+| 测试 `tests/`、模型与诊断脚本 `scripts/` | **模型权重**：35 MB ~ 4.0 GB，见下节 |
 | 文档与界面截图 `docs/`、许可与第三方声明 | Confucius4-R2T2 后端（可选，用户自行部署） |
 | Windows 启动器、依赖清单、忽略规则 | `settings.json`（本机配置，首次运行自动生成） |
 
@@ -89,7 +100,13 @@ pip install -r requirements.txt
 python scripts/download_models.py
 # ② 用实时模式（live.py）还需 VAD + 流式 ASR（约 232 MB）
 python scripts/download_models.py --with-live
-# ③ 要出文字（Whisper 权重，2.88 GB；小档位见下方「模型从哪来」）
+# ③ v2.0 默认后端 Transcribe 2（可选依赖 + 权重约 4.0 GB）
+pip install -r requirements-transcribe2.txt
+python scripts/download_models.py --with-transcribe2
+# 显存/带宽紧张可换 Nano（约 870 MB）：
+# python scripts/download_models.py --with-transcribe2 cohere-transcribe-2.0-nano
+# 不装上面这两项也能跑：程序会醒目提示并自动回退 Whisper
+# ④ 想直接用 Whisper 精修（2.88 GB；小档位见「模型从哪来」）
 python scripts/download_models.py --with-whisper large-v3
 
 python scripts/check_env.py                  # 可选：环境自检
@@ -118,13 +135,43 @@ Windows 上建好 `.venv` 后有两个启动器，它们是**并列的两个入�
 
 ### 模型从哪来？（首次使用必读）
 
-**不用假设你电脑里已经装好了 Whisper。** 整个流程是：
+**不用假设你电脑里已经装好了任何 ASR 模型。** 整个流程是：
 
 | 东西 | 从哪来 | 谁负责 |
 |---|---|---|
-| `faster-whisper` **代码** | PyPI（`pip install -r requirements.txt`） | pip，几秒 |
+| `faster-whisper` / `transformers` **代码** | PyPI（基础 / 可选依赖清单） | pip，可选依赖单独装 |
 | Whisper **权重** | HuggingFace（MIT 许可） | 首次使用时下载，或你手动下好 |
+| **Transcribe 2 权重** | HuggingFace（Apache 2.0） | `--with-transcribe2` 下载，约 4.0 GB / 870 MB |
 | 分人 / VAD / 流式 ASR 模型 | GitHub Release + HF 镜像 | `scripts/download_models.py` |
+
+#### 默认后端：Cohere Transcribe 2
+
+`--asr transcribe2`（实时链路是 `--final transcribe2`）从 v2.0 起是默认值。
+两档权重都是 Apache 2.0、`model.safetensors` 单文件：
+
+| 档位 | 参数量 | 体积 | 显存建议 |
+|---|---|---|---|
+| `cohere-transcribe-2.0` | 2B（BF16） | **4.00 GB** | 24 GB 卡宽裕；CPU 可跑但慢 |
+| `cohere-transcribe-2.0-nano` | 450M（BF16） | **870 MB** | 笔记本 / 显存紧张时选它 |
+
+```bash
+pip install -r requirements-transcribe2.txt          # torch + transformers>=5.27（Python 3.11+）
+python scripts/download_models.py --with-transcribe2  # → models/transcribe2/<档位>/
+```
+
+HF 官方模型卡给出的能力：14 语言（含中文、日韩、阿拉伯语）、自动语种检测、
+`verbatim` / `clean` 两种文稿模式、10 ms 精度词级时间戳（无需额外对齐模型）、
+静音不产生幻觉文本。**明确不支持**：原生流式、说话人分离、自定义热词/词表、
+语音翻译 —— 前两项由本项目的 Paraformer + 声纹链路补上，热词仍走 Confucius 后端。
+
+短于 4 秒的 VAD 片段自动语种检测会略降准确率，官方建议显式给语言或合并短段；
+本项目提供 `--t2-short-language zh` / 界面「短句语种提示」，只对短片段生效，
+不会把长段（可能混语种）强行锁成一种语言。
+
+**缺依赖不会让程序启动不了**：`build_asr()` 捕获可选栈缺失，在控制台打印
+`⚠ Transcribe 2 不可用，已回退 Whisper` 加安装命令，然后正常跑 Whisper。
+
+#### Whisper 权重（回退后端）
 
 权重有三条路，选一条就行：
 
@@ -344,7 +391,12 @@ Python 解释器**起一个 worker 子进程，在那边进程内调 `cy_app.do_
 | 声纹 CAM++ | `models/3dspeaker_speech_campplus_*.onnx` | 27 MB |
 | 分段 pyannote | `models/sherpa-onnx-pyannote-segmentation-3-0/` | 小 |
 | 流式 Paraformer | `models/streaming-paraformer/` | 小 |
+| **Transcribe 2（v2.0 默认）** | **工程内 `models/transcribe2/<档位>/` 优先，否则 HF Hub** | **870 MB / 4.00 GB** |
 | **Whisper（可选）** | **工程内 `models/whisper/<档位>/` 优先，否则 HF 缓存** | **72 MB ~ 2.88 GB** |
+
+Transcribe 2 是原生 HF 仓库格式（`model.safetensors` + `config.json` + tokenizer），
+`--with-transcribe2` 下到工程内；`resolve_transcribe2()` 的查找顺序是
+**显式路径 → `models/transcribe2/<档位>/` → HF Hub 缓存 snapshot → HF repo id 在线下载**。
 
 Whisper 权重有**两个可能的位置**，程序按这个顺序找：
 
@@ -376,10 +428,11 @@ python scripts/whisper_models.py link large-v3     # 在工程 models/whisper/ �
 | 字形 | 简体中文 | 可切 `繁体中文` / `保持原样`（不做简繁转换） |
 | 时间戳 | 关 | `.txt` 与窗口每行前加 `[mm:ss.s]` |
 | 音频语言 | 自动检测 | 可强制 `中文` / `英文` |
-| 精修后端 | Whisper | 可换 **Confucius 本地（免启服务）** / Confucius 服务 / 仅流式草稿 |
+| 精修后端 | **Transcribe 2（推荐，需 PyTorch）** | 可换 Whisper / **Confucius 本地（免启服务）** / Confucius 服务 / 仅流式草稿；右上角引擎牌跟着变 |
 | 人数 | 自动 | 双人播客选 2、会议选实际人数最稳；**全程只有一个人讲话时选「单人（不分人）」** |
 | Whisper 档位 | large-v3 | 权重体积 vs 速度/准确率的取舍表；旁边有「下载权重…」可直接下到工程内 |
-| 高级设置 | — | Whisper 模型与设备、**Confucius 项目目录**、热词、Ollama 地址与翻译模型、输出目录、阈值、时长等 |
+| 下载权重… | — | **按当前精修后端自动选脚本**：Transcribe 2 下到 `models/transcribe2/`，Whisper 下到 `models/whisper/` |
+| 高级设置 | — | 新增 **Transcribe 2** 分组：档位（2B / Nano）、推理设备、`verbatim`/`clean` 文稿模式、短句语种提示；另有 Whisper 设备与路径、**Confucius 项目目录**、热词、Ollama 地址与翻译模型、输出目录、阈值、时长等 |
 
 窗口顶部还有**模式切换**：实时听录（抓系统声音）/ 听录文件（转写音视频）。
 上次用的模式会记住，下次打开还在同一页。
@@ -487,7 +540,7 @@ solo 播客。这种场景下做在线分人没有意义，反而制造麻烦：
 > `net stop Audiosrv && net start Audiosrv`。程序仍保留 4 次退避重试。
 
 **已知局限**：重叠说话人（抢话）会被判给其中一人；每人只说一两句时中心不够稳，
-错分率高于离线全局聚类；纯流式草稿无标点，`--final whisper/confucius` 才会补上。
+错分率高于离线全局聚类；纯流式草稿无标点，`--final transcribe2/whisper/confucius` 才会补上。
 需要最稳的标签时，可以会后再把录下来的音频丢给 `diarize.py` 重跑一遍。
 
 ## 输出位置
@@ -567,7 +620,11 @@ SPEAKER interview 1 0.320 6.550 <NA> <NA> speaker_01 <NA> <NA>
 | `--num-speakers` | `-1` | 已知说话人数；`-1` 自动估计；`1` 等同单人模式 |
 | `--single-speaker` | 关 | 单人直播快捷开关：跳过声纹模型，输出纯字幕（实时版） |
 | `--threshold` | `0.7` | 自动估计时的聚类阈值，越大人越少 |
-| `--asr` | `whisper` | `none` / `whisper` / `confucius` / `confucius-local` |
+| `--asr` | `transcribe2` | `none` / `transcribe2` / `whisper` / `confucius` / `confucius-local`；实时链路对应 `--final` |
+| `--t2-model` | `cohere-transcribe-2.0` | 或 `cohere-transcribe-2.0-nano`（870 MB）；也可填本地 HF 模型目录 |
+| `--t2-device` | `auto` | `auto` / `cuda` / `cpu` |
+| `--t2-transcript-mode` | `verbatim` | `clean` 去掉语气词与重复；`verbatim` 保留 |
+| `--t2-short-language` | `auto` | 短于 4 秒片段的语种提示 `zh` / `en` / ...；长段不受影响 |
 | `--whisper-model` | `large-v3` | 可换 `medium` / `small` / 本地路径，越小越快越省显存 |
 | `--whisper-device` | `auto` | `auto` / `cuda` / `cpu`，CUDA 初始化失败自动回退 CPU |
 | `--language` | `auto` | 自动检测；强制 `zh` 会让英文语音被解码成中文译文，慎用 |
@@ -598,6 +655,10 @@ SPEAKER interview 1 0.320 6.550 <NA> <NA> speaker_01 <NA> <NA>
 整条流程 10.37s 完成。Whisper 中文偶发繁体字，现在默认 `--script simplified` 自动
 用 OpenCC 修正；要繁体就选 `--script traditional`。
 
+> 以下为 **v1.x / Whisper 精修**的实测数据。v2.0 的默认后端 Transcribe 2 需要额外安装
+> PyTorch + transformers≥5.27 并下载 4 GB 权重，本机发布时尚未做端到端精度/延迟实测；
+> 其 WER 数据以 [Cohere 官方模型卡](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) 为准。
+
 **实时模式**（`live.py --final whisper`）：同一份四人中文音频按实时节奏回放，
 VAD 切出 7 句、正确分出 4 人；首字上屏距语音起点平均 0.06s / 最大 0.13s，
 句末定稿平均 0.29s / 最大 0.56s。双人英文音频 4 句标签与离线聚类结果完全一致。
@@ -613,6 +674,8 @@ VAD 切出 7 句、正确分出 4 人；首字上屏距语音起点平均 0.06s 
 | Silero VAD ONNX（实时模式） | MIT | 否，`--with-live` 下载 |
 | Streaming Paraformer zh-en int8（实时模式） | Apache-2.0 / 见模型卡 | 否，`--with-live` 下载 |
 | sherpa-onnx / faster-whisper | Apache-2.0 / MIT | 否，pip 安装 |
+| Cohere Transcribe 2 / Nano **权重** | Apache-2.0 | 否，`--with-transcribe2` 下载（4.0 GB / 870 MB） |
+| Hugging Face Transformers | Apache-2.0 | 否，pip 安装（可选依赖） |
 | Confucius4-R2T2 代码 | Apache-2.0 | 否，用户自行部署 |
 | Confucius4-R2T2 **模型权重** | **网易模型使用许可协议（非 OSI 开源）** | **绝不分发** |
 
@@ -659,9 +722,16 @@ python scripts/check_speakers.py 你的音频.wav --num-speakers 2
   如遇显存不足，把高级设置里的推理设备改成 CPU，或换更小的翻译模型。翻译按句调用，
   会给句末定稿增加额外延迟；不可用时保留原文并提示，不影响听录。
 - 中文流式 Paraformer 只认中文；纯英文语音的黄色草稿会自动隐藏，以句末精修原文为准。
+- **Transcribe 2 不是流式模型**：它只负责整句精修 / 离线转写，不会加快「首字上屏」；
+  官方标的 8,700× 实时是离线长音频吞吐，不等于实时延迟。
+- Transcribe 2 不支持热词/自定义词表，也不做说话人分离；术语 correction 请用
+  Confucius 后端。词级时间戳虽由模型提供，但当前输出层仍按**段级**时间戳写 srt。
+- Transcribe 2 的自动语种检测在短于 4 秒片段上准确率略降；短片段语种提示只影响短段，
+  不会把长段锁死在一种语言。
 
 ## 路线图
 
+- [x] **v2.0：默认 ASR 内核升级为 Cohere Transcribe 2**（保留 Paraformer 流式层与 Whisper 回退）
 - [x] 与实时字幕链路对接（`live.py`：系统声音 → 流式出字 → 在线分人）
 - [x] 说话人注册（实时版 `--enroll` / `--save-voices`，跨次保持标签）
 - [x] 实时窗口功能选项面板（翻译 / 简繁 / 时间戳 / 语种 / 后端 / 人数，持久化）
@@ -688,4 +758,6 @@ python scripts/check_speakers.py 你的音频.wav --num-speakers 2
 [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）、
 [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)（MIT）、
 [modelscope/3D-Speaker](https://github.com/modelscope/3D-Speaker)（Apache-2.0）、
-[SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper)（MIT）。
+[SYSTRAN/faster-whisper](https://github.com/SYSTRAN/faster-whisper)（MIT）、
+[CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)
+与 [Hugging Face Transformers](https://github.com/huggingface/transformers)（Apache-2.0）。
