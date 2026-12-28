@@ -668,7 +668,7 @@ VAD 切出 7 句、正确分出 4 人；首字上屏距语音起点平均 0.06s 
 
 | 资产 | 许可 | 是否随仓库分发 |
 |---|---|---|
-| 本项目代码 | Apache-2.0 | 是 |
+| 本项目代码 | [MITNC-1.0](LICENSE) | 是 |
 | pyannote segmentation 3.0 ONNX | MIT (CNRS) | 否，首次运行下载 |
 | 3D-Speaker CAM++ ONNX | Apache-2.0 | 否，首次运行下载 |
 | Silero VAD ONNX（实时模式） | MIT | 否，`--with-live` 下载 |
@@ -683,7 +683,7 @@ VAD 切出 7 句、正确分出 4 人；首字上屏距语音起点平均 0.06s 
 
 1. **不要把任何模型权重放进 Git 仓库**。网易权重协议 §3.4 a) 要求下游受同等条款约束，
    §2.2 对超大规模商用另有授权门槛，§4.2 列出禁用场景。正确说法是
-   `Code: Apache-2.0 / Weights: NetEase Model Use License (not OSI)`。
+   `Code: MITNC-1.0 / Weights: NetEase Model Use License (not OSI)`。
 2. **不要上传 `cy_app*.pyd` 或任何编译产物**。Confucius 部署包里的编译模块没有源码、
    绑定私有服务链路，既不可分发也说不清来源；本项目的 Confucius 后端只是标准
    HTTP 客户端，不含任何厂商代码。
@@ -741,6 +741,8 @@ python scripts/check_speakers.py 你的音频.wav --num-speakers 2
       避免整段一个声纹把多人平均成「说话人1」
 
 ## 反馈与贡献
+
+> **提交贡献即同意以 MITNC 授权**（MIT + NO CLAUDE License, MITNC-1.0），详见 [LICENSE](LICENSE) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 实时采集和声卡 / 系统版本强相关。提 issue 时请附上：
 
