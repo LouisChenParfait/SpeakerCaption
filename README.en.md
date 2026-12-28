@@ -732,7 +732,7 @@ opened in 0.08 s and exited cleanly. See [docs/DEVLOG.md](docs/DEVLOG.md) §14 *
 
 | Asset | License | Distributed with this repo |
 |---|---|---|
-| This project's code | Apache-2.0 | yes |
+| This project's code | [MITNC-1.0](LICENSE) | yes |
 | pyannote segmentation 3.0 ONNX | MIT (CNRS) | no, downloaded on first run |
 | 3D-Speaker CAM++ ONNX | Apache-2.0 | no, downloaded on first run |
 | Silero VAD ONNX (live mode) | MIT | no, `--with-live` downloads it |
@@ -748,7 +748,7 @@ Hard rules:
 1. **Never put model weights into the Git repository.** §3.4 a) of the NetEase license requires
    downstream recipients to be bound by the same terms, §2.2 sets a separate authorisation
    threshold for very large commercial use, and §4.2 lists prohibited scenarios. The correct
-   wording is `Code: Apache-2.0 / Weights: NetEase Model Use License (not OSI)`.
+   wording is `Code: MITNC-1.0 / Weights: NetEase Model Use License (not OSI)`.
 2. **Never upload `cy_app*.pyd` or any compiled artifact.** The compiled module in the Confucius
    deployment package ships without source and is tied to a proprietary service chain — it is
    neither distributable nor attributable. This project's Confucius backends are plain HTTP
@@ -822,6 +822,8 @@ several people together. The program now votes over 3-second windows; if it is s
       segment cannot average multiple speakers into "Speaker 1"
 
 ## Feedback & contributing
+
+> **By submitting a contribution, you agree to license it under MITNC** (MIT + No Claude License, MITNC-1.0) — see [LICENSE](LICENSE) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Live capture depends heavily on the sound card and OS version. When opening an issue, please
 include:
